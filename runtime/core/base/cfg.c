@@ -380,6 +380,7 @@ static const CfgRow rows[] = {
     K("CORE_NUM_GATE"),
     K("COUNT_LOCAL"),
     K("CPU_COUNTERS"),
+    K("CPU_DEVICE"),
     K("CRIT"),
     K("CRIT_OUT"),
     K("CS_HASH"),

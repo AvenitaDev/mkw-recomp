@@ -334,6 +334,11 @@ static int pick_device(void) {
         }
     free(qp);
     rt_log("vk: using gpu %d: %s", best, g_vk.props.deviceName);
+    // An agent's run (MKW_BACKGROUND_WINDOW) drawn on the CPU loads every core and passes 9 GB: an X server without DRI3
+    // leaves only that device, and the run went on unnoticed (26/12/2026)
+    const char *back = cfg_get("MKW_BACKGROUND_WINDOW"), *allow = cfg_get("MKW_CPU_DEVICE");
+    if (g_vk.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU && back && !strcmp(back, "1") && (!allow || strcmp(allow, "1")))
+        rt_fatal("vk: %s draws on the CPU: not for a background run (MKW_CPU_DEVICE=1 allows it)", g_vk.props.deviceName);
     // the driver before the memory mode (vk_mem_log.c: shadow storage by driver); vk_caps_init reads it again
     VkPhysicalDeviceDriverProperties drv = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
     VkPhysicalDeviceProperties2 p2 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &drv};
