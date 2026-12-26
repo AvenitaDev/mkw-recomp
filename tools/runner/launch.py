@@ -197,7 +197,7 @@ def refusals(run: Run, binary: Path, env: dict[str, str], measure: bool = False)
         out.append(f"{binary} lacks {', '.join(missing)}: a setup folder's mkw takes them from its package, "
                    "LD_LIBRARY_PATH=<mount>/lib with the AppImage's --appimage-mount")
     if is_runtime(binary):
-        out += doomed.before(env, binary, ROOT)
+        out += doomed.before(env, binary, ROOT) + doomed.unread(env, binary)
     floor = int(env.get("MIN_AVAIL") or MIN_AVAIL)
     if floor < MIN_AVAIL:
         out.append(f"MIN_AVAIL={floor} refused: the floor is {MIN_AVAIL} MB; wait for memory instead (WAIT_MEM)")
@@ -347,7 +347,7 @@ def command(plan: Plan) -> list[str]:
 
 def race(plan: Plan) -> dict:
     run, say = plan.run, plan.say
-    no = refusals(run, plan.binary, plan.env, measure=True)
+    no = refusals(run, plan.binary, plan.env, measure=True) + doomed.unreachable(plan.env, plan.seconds)
     if no:
         run.dir.mkdir(parents=True, exist_ok=True)
         meta = {"name": run.name, "kind": plan.kind, "why": plan.env.get("MKW_RUN_WHY"), "refused": no}
@@ -433,7 +433,7 @@ def prune_flight(root: Path) -> None:
 
 def live(plan: Plan) -> dict:
     run, say = plan.run, plan.say
-    no = refusals(run, plan.binary, plan.env)
+    no = refusals(run, plan.binary, plan.env) + doomed.unreachable(plan.env, plan.seconds)
     if no:
         run.dir.mkdir(parents=True, exist_ok=True)
         for r in no:
