@@ -36,7 +36,9 @@ def flags(command: list[str], source: str, main: Path, tree: Path) -> list[str]:
         if skip or x in ("-o", "-MF", "-MT", "-MQ"):
             skip = not skip
         elif x not in ("-c", "-MD", "-MMD", source) and not x.endswith("ccache"):
-            out.append(x.replace(f"{main}/runtime", f"{tree}/runtime"))
+            for sep in ("/", "\\"):   # on Windows the database may write either
+                x = x.replace(f"{main.as_posix()}/runtime".replace("/", sep), f"{tree.as_posix()}/runtime".replace("/", sep))
+            out.append(x)
     return out
 
 

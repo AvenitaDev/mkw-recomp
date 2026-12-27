@@ -6,7 +6,7 @@ Usage: uv run pytest tests/tools/build/test_syntax.py
 from __future__ import annotations
 
 import importlib.util
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 ROOT = Path(__file__).resolve().parents[3]
 _spec = importlib.util.spec_from_file_location("build_syntax", ROOT / "tools/build/syntax.py")
@@ -18,6 +18,12 @@ _spec.loader.exec_module(syntax)
 def test_flags_drop_input_and_outputs_and_move_the_includes() -> None:
     command = "ccache clang -O2 -I/m/runtime/cpu -MMD -MF a.d -c /m/runtime/a.c -o a.o".split()
     assert syntax.flags(command, "/m/runtime/a.c", Path("/m"), Path("/w")) == ["clang", "-O2", "-I/w/runtime/cpu"]
+
+
+def test_the_includes_move_with_windows_paths() -> None:
+    main, tree = PureWindowsPath("C:/m"), PureWindowsPath("C:/w")   # red in the CI's Windows job only (27/12/2026)
+    command = ["clang", "-IC:/m/runtime/cpu", "-IC:\\m\\runtime\\cpu"]
+    assert syntax.flags(command, "a.c", main, tree) == ["clang", "-IC:/w/runtime/cpu", "-IC:\\w\\runtime\\cpu"]
 
 
 def test_which_command_a_file_takes(tmp_path: Path) -> None:
