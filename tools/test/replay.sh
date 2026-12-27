@@ -9,6 +9,8 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 cap=${1:?usage: replay.sh CAPTURE_DIR [NAME]} name=${2:-t}
 out=$cap/$name bin=${REPLAY_BIN:-build/mkw}   # another binary: replay_ab.py --bin-b
+# The package's runtime has no game code beside it: it stopped with "game files are not set up" (25/12/2026, twice)
+case $bin in */dist/*) echo "${0##*/}: $bin is the package's runtime, without the game's code: a replay needs a full build (in a worktree, tools/build/wt.py game)" >&2; exit 1 ;; esac
 if [ "$bin" = build/mkw ] && [ -n "$(find runtime -newer build/mkw \( -name '*.c' -o -name '*.h' -o -name '*.cpp' \) -print -quit)" ]; then
   echo "${0##*/}: runtime/ is newer than build/mkw: build first" >&2; exit 1
 fi

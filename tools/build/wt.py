@@ -4,8 +4,8 @@ with what the build needs, built as a release's runtime is, and removed.
 
 Why: 04/12/2026, uncommitted vk_tex_* changes sat on the files #1091 and #1092 had just changed; the fixes went from a
 worktree made by hand, and its build failed first for the missing scratchpad/vma link. The runtime built here
-is the package's (`--dist --runtime-only`): it cannot run `--probe-*` (it needs build/sysroot's libvpx and an
-mkwgame.so of the same RT_GAME_ID, which only a full build gives), so a probe still needs the main checkout's build.
+is the package's (`--dist --runtime-only`): it cannot run `--probe-*` nor replay a capture (it needs build/sysroot's libvpx and an
+mkwgame.so of the same RT_GAME_ID, which only a full build gives), so those need `game`, or the main checkout's build.
 Commits from the worktree go with `git push origin HEAD:main`.
 `game` builds what a run needs (07/12/2026, #388: the package's runtime refused every mkwgame.so on disk, whose
 RT_GAME_ID comes from runtime/cpu's headers, and build.py stopped twice: no build/generated, then one generated from

@@ -89,3 +89,9 @@ def test_the_pictures_settings_are_not_this_pcs(tree: Path) -> None:
     r = replay(tree, 9000)
     assert set((tree / "jobs.txt").read_text().splitlines()) == {"full 0"}
     assert "from mkw.ini: aniso=4" in r.stdout and "tex_quality" not in r.stdout and "last" not in r.stdout
+
+
+def test_the_packages_runtime_is_refused(tree: Path) -> None:
+    """build/dist's runtime has no game code: it stopped with "game files are not set up" (25/12/2026)."""
+    r = replay(tree, 9000, REPLAY_BIN="scratchpad/wt-x/build/dist/linux/mkw")
+    assert r.returncode == 1 and "wt.py game" in r.stderr and not (tree / "jobs.txt").exists()
