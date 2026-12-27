@@ -8,7 +8,7 @@ run them; the game's own picture and pacing stay).
 | Setting | Values | What it does |
 |---|---|---|
 | `temporal` | `off`, `dlss`, `fsr3`, `fsr4`, `xess` | NVIDIA DLSS Super Resolution (RTX GPUs; `nvngx_dlss.dll`), AMD FSR 3.1 (any GPU; on Windows `amd_fidelityfx_loader_vk.dll` and `amd_fidelityfx_upscaler_vk.dll`, or the older `amd_fidelityfx_vk.dll`; built in on Linux) AMD FSR 4 (Radeon GPUs; [below](#fsr-4)) or Intel XeSS (Windows; [below](#xess)) in the place of the game's own upscale. FSR 3.1 and FSR 4 live (FSR 4 on Linux at the next start when the game started without it); DLSS and XeSS at the next start when the game started without them. Without a usable engine the game keeps its own resolution and the log says why |
-| `temporal_quality` | `native`, `quality`, `balanced`, `performance`, `ultra` | The share of the screen's lines the race renders at (100, 67, 58, 50, 33 %). The game renders at most 1440 lines. At the next start |
+| `temporal_quality` | `native`, `quality`, `balanced`, `performance`, `ultra` | The share of the screen's lines the race renders at (100, 67, 58, 50, 33 %). The game renders at most the lines of `resolution` (1440 with `original`). At the next start |
 | `dlss_preset` | `default`, `j`, `k`, `l`, `m` | DLSS's model. Live |
 | `temporal_sharpness` | `0`..`100` | FSR 3.1's and FSR 4's sharpening. Live |
 | `cas` | `off`, `on` | AMD's contrast adaptive sharpening (CAS) of the race after DLSS, DLAA or FSR 3.1, before the HUD. Needs `temporal` on. Live |

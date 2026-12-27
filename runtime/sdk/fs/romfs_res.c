@@ -142,15 +142,6 @@ static const char *find_archive(void) {
     }
 }
 
-// 1.0.0 takes the fields but keeps its screen and scene buffers at 2560x1440 (s255e, 13/11/2026), so the 3D never
-// goes above 1440 lines there; 1.8.0 makes them 3840x2160 at 2160. #777 picked 2160 with DLAA on 1.0.0: the log said
-// "3D 2160" and DLSS got 2560x1440, and the picture looked upscaled. The log says it, as the setting cannot.
-static void note_1440_cap(const char *archive, int lines) {
-    if (lines > 1440 && strstr(archive, "Product_100"))
-        rt_log("resolution: this is MKW 1.0.0, whose 3D stays at 1440 lines at most (its buffers are 2560x1440): "
-               "%d lines need a 1.8.0 dump", lines);
-}
-
 // The overlay directory for MKW_RESOLUTION (lines, 0: the game's) and the detail distance (lod, 0: the game's), written
 // when missing; NULL when it cannot be made.
 static const char *write_overlay(int lines, uint32_t r3d, float lod) {
@@ -190,7 +181,6 @@ static const char *write_overlay(int lines, uint32_t r3d, float lod) {
         free(z);
         rt_log("resolution: %d lines (3D %u, screen %d, %s), detail distance %g: written before in %s", lines,
                (unsigned)(r3d ? r3d : lines_3d(lines)), lines, ov_handheld() ? "handheld" : "docked", (double)lod, dir);
-        note_1440_cap(archive, lines);
         return dir;
     }
     unsigned long long rn = ZSTD_getFrameContentSize(z, zn);
@@ -224,12 +214,12 @@ static const char *write_overlay(int lines, uint32_t r3d, float lod) {
     if (!ok) { rt_log("resolution: cannot write %s", dir); return NULL; }
     rt_log("resolution: %d lines (3D %u, screen %d, %s), detail distance %g: %d fields in %s", lines,
            (unsigned)(r3d ? r3d : lines_3d(lines)), lines, ov_handheld() ? "handheld" : "docked", (double)lod, changed, dir);
-    note_1440_cap(archive, lines);
     return dir;
 }
 
 static int g_lines;   // romfs_resolution_lines
 static int g_scene_pm = 1000;   // romfs_resolution_scene_permille
+static int g_3d_lines;          // romfs_resolution_3d_lines
 
 // MKW_DETAIL_DISTANCE (Graphics tab) as the game's LODDistanceRatio, 2 in 1.0.0; 0: nothing to write, for the console's
 // value and for the versions whose distances core/boot/lod_distance.c sets while the game runs (1.8.0, 1.9.0): 1.9.0
@@ -266,12 +256,13 @@ const char *romfs_resolution_overlay(void) {
     if (!lines && lod <= 0) return NULL;
     const char *dir = write_overlay(lines, r3d, lod);
     if (dir && pm) g_scene_pm = pm;
-    if (dir && lines) g_lines = lines;
+    if (dir && lines) g_lines = lines, g_3d_lines = r3d ? (int)r3d : lines;
     return dir;
 }
 
 void romfs_resolution_external(void) { g_lines = -1; }
 int romfs_resolution_lines(void) { return g_lines; }
+int romfs_resolution_3d_lines(void) { return g_3d_lines; }
 // The 3D scene's share of the screen's lines this run, in thousandths (1000: the same, the game's own SMAA writes the
 // screen; less: the game's upscale dispatch follows), as the overlay written at start says (vk_temporal.c).
 int romfs_resolution_scene_permille(void) { return g_scene_pm; }

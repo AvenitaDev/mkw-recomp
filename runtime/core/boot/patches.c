@@ -111,14 +111,14 @@ static uint64_t second_pool_bytes(void) {
     uint64_t b = (uint64_t)rb_extra_mib << 20;
     if (shadow_size > 3072) b += map_bytes(shadow_size) - map_bytes(3072);
     uint64_t lines = scene_lines ? scene_lines : 1440;   // original: the window's lines, at most 1440
-    if (rt_version()->number >= 180)
+    if (rt_version()->number >= 180 || scene_lines > 1440)   // 1.0.0 over 1440 lines (render_sizes_lift): the same margin
         b += ((uint64_t)PHOTO_MIB_1440 << 20) * lines * lines / (1440ull * 1440) + map_bytes(shadow_size ? shadow_size : 3072);
     if (scene_lines > 1440)
         b += ((250ull << 20) - map_bytes(3072)) * ((uint64_t)scene_lines * scene_lines - 1440ull * 1440) / (1440ull * 1440);
-    // 1.0.0 with wider targets (host_render_sizes): the same pool, their columns more. It keeps them at 1440 lines.
+    // 1.0.0 with wider targets (host_render_sizes): the same pool, their columns more (over 1440 lines the rows are above).
     if (scene_widen > 1) {
-        double at = lines < 1440 ? (double)(lines * lines) / (1440.0 * 1440.0) : 1.0;
-        if (at * scene_widen > 1) b += (uint64_t)((double)((250ull << 20) - map_bytes(3072)) * (at * scene_widen - 1));
+        double at = (double)(lines * lines) / (1440.0 * 1440.0), have = at > 1 ? at : 1;
+        if (at * scene_widen > have) b += (uint64_t)((double)((250ull << 20) - map_bytes(3072)) * (at * scene_widen - have));
     }
     return (b + 0xffff) & ~0xffffull;
 }
@@ -441,13 +441,31 @@ static void render_sizes_widen(uint32_t (*wh)[2]) {
     }
 }
 
+// The same function caps every size at 1440 lines: MKW_RESOLUTION=2160 asked for 3324 lines of 3D and 2160 of screen, and
+// all twelve came out 2560x1440, so the 3D was drawn at 1440 lines and stretched to the 3840x2160 output (#777). The
+// capped ones get the lines asked for: the even entries are the screen's, the odd ones the 3D scene's (written in pairs
+// for one, two and four players; with nothing set, the lower level's are 1080 and 900 or 1080). lines / 9 * 16 as the
+// game does, so 1441 stays 2560x1440. Only when the 3D asks for more than 1440 lines: with a temporal upscaler drawing
+// it at 1440 or less, the upscaler already writes the output's size (vk_temporal.c RT).
+#define RENDER_LINES_CAP 1440
+static int render_sizes_lift(uint32_t (*wh)[2], int screen, int scene) {
+    if (scene / 9 * 9 <= RENDER_LINES_CAP) return 0;
+    for (int i = 0; i < RENDER_SIZES; i++) {
+        if (wh[i][1] != RENDER_LINES_CAP) continue;
+        uint32_t ninths = (uint32_t)(i & 1 ? scene : screen) / 9;
+        wh[i][0] = ninths * 16, wh[i][1] = ninths * 9;
+    }
+    return 1;
+}
+
 static void host_render_sizes(Cpu *c) {
     uint32_t (*wh)[2] = (uint32_t (*)[2])(uintptr_t)(*(uint64_t *)(uintptr_t)c->x[0] + RENDER_SIZES_AT);   // x0: &settings
     uint32_t w = wh[1][0], h = wh[1][1];
+    render_sizes_lift(wh, romfs_resolution_lines(), romfs_resolution_3d_lines());
     render_sizes_widen(wh);
     static int logged;
     if (wh[1][0] != w && !logged++)
-        rt_log("patches: 3D scene %ux%u made %ux%u, screen %ux%u (MKW_ASPECT)", w, h, wh[1][0], wh[1][1], wh[0][0], wh[0][1]);
+        rt_log("patches: 3D scene %ux%u made %ux%u, screen %ux%u (MKW_RESOLUTION, MKW_ASPECT)", w, h, wh[1][0], wh[1][1], wh[0][0], wh[0][1]);
     rt_call(c, rt_main_addr(rt_version()->render_sizes_next), 1, c->x[0]);
 }
 
@@ -1630,8 +1648,8 @@ static void render_size_set(const RtGame *g) {
     const char *off = cfg_get("MKW_RENDER_SIZE_PATCH");
     for (int i = 0; i < g->npatch_sets; i++) {
         if (strcmp(g->patch_sets[i].name, "rendersize")) continue;
-        g->patch_on[i] = aspect_scale > 1 && !(off && !strcmp(off, "0"));
-        if (g->patch_on[i]) scene_widen = aspect_scale;
+        g->patch_on[i] = (aspect_scale > 1 || romfs_lines_asked() > RENDER_LINES_CAP) && !(off && !strcmp(off, "0"));
+        if (g->patch_on[i] && aspect_scale > 1) scene_widen = aspect_scale;
     }
 }
 
