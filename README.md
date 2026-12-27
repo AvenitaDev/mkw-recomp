@@ -85,7 +85,7 @@ See the [project roadmap](docs/project/roadmap.md) for the current priorities, c
 4. New releases are offered on the start screen (**Update to vX**); **Settings → Menu → Check for updates** turns that off.
 
 The launcher checks public releases anonymously. If GitHub limits requests from your network, **Check now**
-shows when to try again in local time. For a separate, authenticated quota, set the `MKWRECOMP_GITHUB_TOKEN`
+says how many minutes to wait. For a separate, authenticated quota, set the `MKWRECOMP_GITHUB_TOKEN`
 environment variable before starting the launcher. A fine-grained GitHub token with public read-only access is enough.
 Keep it out of `mkw.ini` and bug reports. Unset the variable and restart to return to anonymous checks.
 

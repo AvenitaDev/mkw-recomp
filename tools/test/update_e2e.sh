@@ -37,7 +37,7 @@ trap 'kill $server 2>/dev/null || true' EXIT
 curl -sf --retry 10 --retry-connrefused --retry-delay 1 "http://127.0.0.1:$port/releases/latest" > /dev/null
 
 echo "update_e2e: $label as $ver offered over itself (as 0.1.12), folder $out/xdg/mkw-recomp"
-# MKW_UPDATE_AS makes the package older than the offer: 0.1.12, since update.py compares major.minor.patch only and
+# MKW_UPDATE_AS makes the package older than the offer: 0.1.12, since recomp-update compares major.minor.patch only and
 # reads $ver (0.1.13-N-g...) as 0.1.13 (18/11/2026: "as 0.1.13" got "update: latest"); the relaunch execs the new
 # AppImage, which inherits the environment: the second start's update check finds itself as latest only without
 # MKW_UPDATE_AS, so MKW_LAUNCHER_EXIT_AFTER_SETUP quits once its swap setup ends
