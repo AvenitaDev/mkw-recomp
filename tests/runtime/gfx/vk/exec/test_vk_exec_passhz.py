@@ -38,6 +38,7 @@ static int plain(const PhRange *s) {
     for (int i = 0; i < P->w0; i++) if (meets(s, &w[i])) return 1;
     if (s->bound && P->bound_w)
         for (int i = 0; i < P->w0; i++) if (w[i].bound && w[i].image != s->image) return 1;
+    if (dirty) return 0;   // the list is full: the next pass gets its barrier unread, so nothing more is kept
     for (int i = nr; i--;)
         if (r[i].image == s->image && r[i].l0 <= s->l0 && r[i].l1 >= s->l1 && r[i].a0 <= s->a0 && r[i].a1 >= s->a1) return 0;
     if (nr == PH_R) dirty = 1;

@@ -183,6 +183,7 @@ int ph_sample(const PhRange *s) {
         for (int i = 0; i < P->w0; i++)
             if (P->w[i].bound && P->w[i].image != s->image) return 1;
     }
+    if (P->dirty) return 0;   // the next pass and the next clear get their barrier whatever was sampled: nobody reads the list
     // The same texture again, nearly always: where it was found last, and the list only when that is something else now
     // (the list is emptied at a barrier and only grows between two, so an entry that covers s is as good as the scan's).
     // The scan alone was 18 % of the chunk threads' instructions in a 4-player race (pf-b1, 22/12/2026).

@@ -28,7 +28,7 @@
 //   although the GPU was busy 1.6-4.5 ms less (tl60a/tl60b, GTX 1050 Ti with MKW_FPS=60). A prescan rules out first
 //   the ops the walk could not leave once chunks are out (samples-passed reports and resets), keeps cuts for the
 //   queue switches and lists the texture slots, all checked before the walk (MKW_REPLAY_PAR_PRECHECK).
-// - A serial head (MKW_REPLAY_PAR_HEAD, 256 draws; 0 off): the replay thread records the submission's start itself,
+// - A serial head (MKW_REPLAY_PAR_HEAD, 256 draws, none with 12 processors; 0 off): the replay thread records the start,
 //   as the serial replay does (its first part sent after MKW_SPLIT_US), up to the first target change after that many
 //   draws; the prescan and the slot check then run while the GPU works on it. Before them, the GPU waited for both
 //   and for chunk 0 on another thread: it began 5.4-6.3 ms after the game's last submit against ~2.4 serial, and the
@@ -1286,7 +1286,10 @@ static void setup(void) {
     e = cfg_get("MKW_REPLAY_PAR_HEAD");
     P.head_ab = e && !strncmp(e, "ab", 2);
     if (P.head_ab) e = e[2] == ':' ? e + 3 : NULL;
-    P.head_draws = e ? atoi(e) : 256;
+    // No head by default with 12 processors and more: the replay thread spent 2.1-2.7 ms on its 350-530 draws while the
+    // chunk threads had room, and nothing else began before its end. A/B in a run, Ryzen 5 5600X and RX 7800 XT, plain
+    // and inverted (27/12/2026): -1.19 ms a frame with 4 players, -0.24 with 2 (at the 60 fps cap most of the time).
+    P.head_draws = e ? atoi(e) : cpus >= 12 && !P.head_ab ? 0 : 256;
     e = cfg_get("MKW_REPLAY_PAR_THREADS");   // threads besides the replay thread
     P.threads = e ? atoi(e) : chunk_threads(cpus);
     if (P.threads < 0) P.threads = 0;   // 0: the chunks in order on the replay thread (a check of the chunking alone)
