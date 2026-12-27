@@ -51,7 +51,7 @@ jobs:
       - name: Steam Runtime sysroot (glibc 2.31)
         run: uv run tools/build/sysroot.py
       - name: Runtime and launcher
-        run: uv run tools/build/build.py --dist --runtime-only --sysroot build/sysroot
+        run: uv run tools/build/build.py --dist --runtime-only --sysroot build/sysroot --pgo tools/prepare/pgo/mkw-100.profdata
       - name: mkw for CPUs without AVX2 (x86-64-v2, #82)
         run: uv run tools/build/build.py --dist --runtime-only --sysroot build/sysroot --cpu noavx2
       - name: The -noavx2 mkw holds no AVX2, BMI or FMA instruction

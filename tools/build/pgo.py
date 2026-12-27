@@ -13,6 +13,8 @@ Steps (Linux; tools/build/README.md):
   uv run tools/build/pgo.py merge                        # build/pgo/mkw-<ver>.profdata and .json
   uv run tools/build/build.py --pgo build/pgo/mkw-<ver>.profdata   # -O2 with it (objects in build/obj-pgo)
   uv run tools/build/pgo.py check build/pgo/mkw-<ver>.profdata     # does it still fit this checkout?
+  cp build/pgo/mkw-<ver>.profdata tools/prepare/pgo/   # the one the release's runtime and the player's setup use: by
+                                                       # the package's LLVM (22) or older, a newer format is refused
   uv run tools/build/pgo.py top build/pgo/mkw-<ver>.profdata       # its hottest functions
 llvm-profdata comes from the distribution's LLVM (MKW_LLVM_PROFDATA overrides).
 """
@@ -65,7 +67,7 @@ def merge(args: argparse.Namespace) -> None:
     ver = args.version or str(versions.detect(args.exefs).number)  # 100, 180
     out = Path(args.out) if args.out else ROOT / f"build/pgo/mkw-{ver}.profdata"
     out.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run([profdata(), "merge", "-o", str(out), *map(str, raws)], check=True)
+    subprocess.run([profdata(), "merge", "--sparse", "-o", str(out), *map(str, raws)], check=True)
     rec = {"version": ver, "runs": [r.name for r in raws], **fit_record()}
     out.with_suffix(".json").write_text(json.dumps(rec, indent=1) + "\n")
     size = sum(r.stat().st_size for r in raws) >> 20

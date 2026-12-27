@@ -7,6 +7,7 @@ Usage: uv run pytest tests/tools/prepare/test_gamecode.py
 
 import subprocess
 import sys
+import types
 from pathlib import Path, PureWindowsPath
 
 import pytest
@@ -153,3 +154,41 @@ def test_cpu_level_from_the_package_marker(monkeypatch: pytest.MonkeyPatch, tmp_
     assert gamecode.cpu_level() == "v2"
     monkeypatch.setenv("MKW_SETUP_CPU", "v3")
     assert gamecode.cpu_level() == "v3"
+
+
+def test_the_shipped_profile_is_used_where_it_was_measured(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The trained profile of the dump's version, on Linux x86-64; MKW_PGO=0 leaves it out, 1 takes it elsewhere too; a
+    version with none, or a folder that is no dump, compiles as before."""
+    monkeypatch.delenv("MKW_PGO", raising=False)
+    monkeypatch.setattr(gamecode.build, "ROOT", tmp_path)
+    monkeypatch.setattr(gamecode.build, "ARCH", "x86_64")
+    profile = tmp_path / "tools/prepare/pgo/mkw-100.profdata"
+    profile.parent.mkdir(parents=True)
+    profile.write_bytes(b"x")
+    version = types.SimpleNamespace(number=100)
+    monkeypatch.setattr(gamecode.build, "detect_version", lambda exefs: version)
+    assert gamecode.game_profile(tmp_path, "linux") == profile
+    assert gamecode.game_profile(tmp_path, "windows") is None
+    monkeypatch.setenv("MKW_PGO", "1")
+    assert gamecode.game_profile(tmp_path, "windows") == profile
+    monkeypatch.setenv("MKW_PGO", "0")
+    assert gamecode.game_profile(tmp_path, "linux") is None
+    monkeypatch.delenv("MKW_PGO")
+    version.number = 180
+    assert gamecode.game_profile(tmp_path, "linux") is None
+
+    def no_dump(exefs: Path) -> None:
+        raise FileNotFoundError(exefs)
+
+    monkeypatch.setattr(gamecode.build, "detect_version", no_dump)
+    assert gamecode.game_profile(tmp_path, "linux") is None
+
+
+def test_an_object_depends_on_its_profile(tmp_path: Path) -> None:
+    src, keys = tmp_path / "a.c", []
+    src.write_text("int x;")
+    for name, data in (("a", b"1"), ("b", b"2")):
+        p = tmp_path / f"{name}.profdata"
+        p.write_bytes(data)
+        keys.append(gamecode.object_key("", src, gamecode.build.profile_use(p), tmp_path / "gen"))
+    assert keys[0] != keys[1]

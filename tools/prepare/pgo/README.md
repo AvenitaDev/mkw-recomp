@@ -1,0 +1,12 @@
+# tools/prepare/pgo
+
+Trained profiles: how often each function and branch ran in training races (clang's indexed format, LLVM 22). They hold
+the addresses of functions and counts, no game code.
+
+| File | What it is |
+|---|---|
+| `mkw-100.profdata` | MKW 1.0.0 (`main`, `subsdk0`, `sdk`) and the runtime: a two-player and a one-player race of 40 s, 27/12/2026 |
+
+`tools/prepare/gamecode.py` compiles the game code of that version with it (`MKW_PGO`: `0` leaves it out, `1` takes it on
+Windows and AArch64 too, where it has not been measured), and `build.py --pgo` the release's Linux runtime. How to train
+one again: `tools/build/pgo.py`. A function whose generated C or runtime source changed since only loses its counts.

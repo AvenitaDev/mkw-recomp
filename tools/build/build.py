@@ -18,7 +18,8 @@ platform/linux.c.
 
 --pgo (profile-guided game code, tools/build/pgo.py): "gen" instruments the generated C (objects in build/obj-pgogen,
 build/obj-win-pgogen; build/mkw or build/mkw.exe writes build/pgo/raw/mkw-<pid>.profraw when it exits), a .profdata
-file compiles it at -O2 with that profile (objects in build/obj-pgo, build/obj-win-pgo). The runtime stays as it is.
+file compiles it at -O2 with that profile (objects in build/obj-pgo, build/obj-win-pgo). Both do the same to the
+runtime. tools/prepare/pgo/ has the trained profiles that the release's runtime and the player's setup use.
 On Windows "gen" builds build/mkw.exe only (not --dist: the game code DLL's counts are not written at exit); a profile
 also builds --dist, being compile flags alone.
 
@@ -224,8 +225,10 @@ LIGHT_FLAGS = ["-mllvm", "-opt-disable=" + ",".join(LIGHT_PASSES), "-mllvm", "-o
 def light_flags(cc: list[str]) -> list[str]:
     """LIGHT_FLAGS when they apply (the game code at -O1, MKW_LIGHT_PASSES not 0) and cc takes them: -opt-disable is
     LLVM 22's, and a from-source build with an older clang would fail every chunk with it."""
-    if GEN_FLAGS[0] != "-O1" or os.environ.get("MKW_LIGHT_PASSES", "1") == "0":
+    if GEN_FLAGS[0] != "-O1" or PROFILE_USE or os.environ.get("MKW_LIGHT_PASSES", "1") == "0":
         return []
+    if any(f.startswith("-fprofile-instr-generate") for f in GEN_FLAGS):
+        return []  # clang 22 crashes in instruction selection on an instrumented sdk chunk without the passes
     return list(LIGHT_FLAGS) if _takes_light(tuple(cc)) else []
 
 
@@ -268,14 +271,14 @@ def profile_runtime(target: "Target") -> Path:
 
 
 def pgo_flags(pgo: str, target: "Target", dist: bool) -> tuple[list[str], list[str]]:
-    """--pgo: the game code's flags (GEN_FLAGS, in place, so game_id() follows), and the link flags and the libraries
-    after the objects it needs. gen: instrumented (-fprofile-instr-generate), each run writing
+    """--pgo: the flags of the game code and the runtime, and the link flags and the libraries after the objects it
+    needs. gen: instrumented (-fprofile-instr-generate in GEN_FLAGS and RT_FLAGS, so game_id() follows), each run writing
     build/pgo/raw/mkw-<pid>.profraw at exit (plat_exit calls __llvm_profile_write_file: it ends with _exit or
     ExitProcess, which skip the atexit handler that would). The driver puts its own runtime path on the link line,
     absent without compiler-rt installed, so only the compiles carry the flag and the link names the runtime itself.
     On Windows the runtime goes after the objects (the PE linker resolves in order) and MKW_PGO_GEN tells plat_exit to
     call it (COFF has no weak symbol to test); only build/mkw.exe for now: with --dist the game code is mkwgame.dll and
-    its counts would be the DLL's own runtime's, which plat_exit in mkw.exe does not write. A profile: -O2 with it
+    its counts would be the DLL's own runtime's, which plat_exit in mkw.exe does not write. A profile: PROFILE_USE, -O2 with it
     (totk-pc-recomp docs/pgo.md: -O2 and a trained profile, 11-12 % a frame there), from a copy named after its
     digest, so a new profile changes the flags and Ninja rebuilds every chunk (a function whose code changed loses its
     counts silently: the warnings say so, and are off)."""
@@ -285,7 +288,8 @@ def pgo_flags(pgo: str, target: "Target", dist: bool) -> tuple[list[str], list[s
                      "not written at exit)")  # fmt: skip
         raw = ROOT / "build/pgo/raw"
         raw.mkdir(parents=True, exist_ok=True)
-        GEN_FLAGS.append(f"-fprofile-instr-generate={(raw / 'mkw-%p.profraw').as_posix()}")
+        for flags in (GEN_FLAGS, RT_FLAGS):
+            flags.append(f"-fprofile-instr-generate={(raw / 'mkw-%p.profraw').as_posix()}")
         if target is WINDOWS:
             RT_FLAGS.append("-DMKW_PGO_GEN=1")
             return ["-Wl,-u,__llvm_profile_runtime"], [str(profile_runtime(target))]
@@ -298,17 +302,44 @@ def pgo_flags(pgo: str, target: "Target", dist: bool) -> tuple[list[str], list[s
     dst.parent.mkdir(parents=True, exist_ok=True)
     if not dst.exists():
         dst.write_bytes(data)
-    GEN_FLAGS[0] = "-O2"
-    GEN_FLAGS.extend([f"-fprofile-instr-use={dst.as_posix()}", "-Wno-profile-instr-unprofiled",
-                      "-Wno-profile-instr-out-of-date", "-Wno-backend-plugin"])  # fmt: skip
+    PROFILE_USE[:] = profile_use(dst)
     if dist or target is WINDOWS:
         return [], []
     # One executable: clang gives the hot game functions sections of their own (.text.hot.) and lld sorts by the
     # profile's calls, so game code ends up on both sides of the runtime, and kernel_preempt.c's ap_init turns
     # preemption and priority inheritance off («the lifted code range holds host code»). Every run with a profile had
     # them off until 28/12/2026, and so did #1293's. As totk-pc-recomp does (MIT, tools/build_game.py): one .text.
-    GEN_FLAGS.extend(["-mllvm", "-profile-guided-section-prefix=false"])
+    PROFILE_USE.extend(["-mllvm", "-profile-guided-section-prefix=false"])
     return ["-Wl,--call-graph-profile-sort=none"], []
+
+
+# The flags a profile adds to the game code and the runtime. Apart from GEN_FLAGS, so game_id() stays: as with
+# LIGHT_PASSES the code means the same, and a release's runtime, built without the game code, must fit the library the
+# player's setup builds with the profile (tools/prepare/gamecode.py).
+PROFILE_USE: list[str] = []
+
+
+def profile_use(profile: Path) -> list[str]:
+    """clang's flags to compile with a profile. The last -O wins: -O2 over the game code's -O1."""
+    return ["-O2", f"-fprofile-instr-use={profile.as_posix()}", "-Wno-profile-instr-unprofiled",
+            "-Wno-profile-instr-out-of-date", "-Wno-backend-plugin"]  # fmt: skip
+
+
+def hot_first(out: Path) -> list[str]:
+    """Link flags that put the functions a profile calls hot (clang's .text.hot. sections) side by side at the start of
+    the code (Linux), by a linker script in out: lld leaves each between its chunk's neighbours, 18 of 200 MB spread over
+    all of it, and zig's linker refuses -z keep-text-section-prefix, which would do the same."""
+    script = out / "hot.ld"
+    text = "SECTIONS { .text.hot : { *(.text.hot .text.hot.*) } } INSERT BEFORE .text;\n"
+    if not script.is_file() or script.read_text() != text:
+        script.write_text(text)
+    return [f"-Wl,-T,{script}"]
+
+
+def shipped_profile(version: int) -> Path | None:
+    """The trained profile the package carries for a game version (RtGame.version), if any (tools/prepare/pgo/)."""
+    p = ROOT / f"tools/prepare/pgo/mkw-{version}.profdata"
+    return p if p.is_file() else None
 
 
 def module_glue(gen: Path, exefs: Path, library: bool) -> str:
@@ -417,11 +448,12 @@ def ninja_file(target: Target, gen: Path | None, out: Path, rt_extra: list[str],
     # (07/11/2026: ~12 min per step of a bisection). Not for C++: menu_look.cpp #embeds a file ccache may not track.
     cc = f"ccache {target.cc}" if os.environ.get("MKW_CCACHE", "1") != "0" and shutil.which("ccache") else target.cc
     light = light_flags(cc_argv(target.cc))
+    hot = "".join(f" {f}" for f in hot_first(out)) if PROFILE_USE and dist and target is LINUX else ""
     lines = [
         f"builddir = {out}",
-        f"genflags = {' '.join(GEN_FLAGS + light + gen_extra + (sys_flags or []))} -I{RUNTIME / 'cpu'}",
-        f"rtflags = {' '.join(RT_FLAGS + target.rt_flags + rt_extra)} {gid} {inc} {gen_inc} -I{out / 'rt'} -isystem {target.vma}",
-        f"tabflags = {' '.join(GEN_FLAGS + light + gen_extra + (sys_flags or []))} {gid} {inc} {gen_inc}",
+        f"genflags = {' '.join(GEN_FLAGS + PROFILE_USE + light + gen_extra + (sys_flags or []))} -I{RUNTIME / 'cpu'}",
+        f"rtflags = {' '.join(RT_FLAGS + PROFILE_USE + target.rt_flags + rt_extra)} {gid} {inc} {gen_inc} -I{out / 'rt'} -isystem {target.vma}",
+        f"tabflags = {' '.join(GEN_FLAGS + PROFILE_USE + light + gen_extra + (sys_flags or []))} {gid} {inc} {gen_inc}",
         f"ldflags = {' '.join(link_flags)}",
         (
             f"rule cc\n  command = {cc} $genflags -MD -MF $out.d -c $in -o $out\n  depfile = $out.d\n  deps = gcc"
@@ -445,7 +477,7 @@ def ninja_file(target: Target, gen: Path | None, out: Path, rt_extra: list[str],
             else [
                 f"rule ar\n  command = rm -f $out && {target.ar} rcs $out $in\n  description = ar $out",
                 (
-                    f"rule solink\n  command = {' '.join([target.cc, *(sys_flags or [])])} -shared -fuse-ld=lld -o $out $in $solibs"
+                    f"rule solink\n  command = {' '.join([target.cc, *(sys_flags or [])])} -shared -fuse-ld=lld{hot} -o $out $in $solibs"
                     "\n  description = link $out"
                 ),
                 (

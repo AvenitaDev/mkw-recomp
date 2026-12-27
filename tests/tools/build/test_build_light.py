@@ -43,6 +43,20 @@ def test_compiler_without_opt_disable(tmp_path: Path, monkeypatch: pytest.Monkey
     assert build.light_flags([str(fake)]) == []
 
 
+def test_a_profile_keeps_every_pass_and_the_game_id(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The release's runtime and the player's game code are built apart: the id both carry cannot follow the profile."""
+    monkeypatch.setattr(build, "_takes_light", lambda cc: True)
+    monkeypatch.setattr(build, "PROFILE_USE", [])
+    monkeypatch.setattr(build, "ROOT", tmp_path)
+    before = build.game_id()
+    profile = tmp_path / "p.profdata"
+    profile.write_bytes(b"x")
+    build.pgo_flags(str(profile), build.LINUX, True)
+    assert any(f.startswith("-fprofile-instr-use=") for f in build.PROFILE_USE)
+    assert build.light_flags(["clang"]) == []
+    assert build.game_id() == before
+
+
 def test_game_id_without_light_flags() -> None:
     assert not any("opt-disable" in f for f in build.GEN_FLAGS)  # game_id() hashes GEN_FLAGS: the setting stays out
 
