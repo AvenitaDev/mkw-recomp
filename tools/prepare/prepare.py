@@ -299,6 +299,7 @@ def load_state(game: Path) -> dict:
 
 def save_state(game: Path, state: dict) -> None:
     state["version"] = PREP_VERSION
+    game.mkdir(exist_ok=True)  # setup-next/, before its seeding
     p = game / "setup-state.json"
     p.with_suffix(".tmp").write_text(json.dumps(state, indent=1))
     p.with_suffix(".tmp").replace(p)

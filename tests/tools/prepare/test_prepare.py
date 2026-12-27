@@ -1143,3 +1143,10 @@ def test_a_compiler_that_fails_leaves_the_python_translator(tmp_path: Path) -> N
     assert shaderstep.native_translator(tmp_path, [str(tmp_path / "no-compiler")]) is None
     failing = [sys.executable, "-c", "raise SystemExit(1)"]
     assert shaderstep.native_translator(tmp_path, failing) is None
+
+
+def test_an_update_s_record_makes_its_folder(tmp_path: Path) -> None:
+    """--next writes its record in setup-next/ before anything else is there: a played version whose warm key had no GPU
+    ended the preparation in its check, and the update was set up at its start instead (27/12/2026)."""
+    prepare.save_state(tmp_path / "setup-next", {"done": {}})
+    assert (tmp_path / "setup-next/setup-state.json").is_file()
