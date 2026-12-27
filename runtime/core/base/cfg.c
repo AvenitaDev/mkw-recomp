@@ -507,6 +507,7 @@ static const CfgRow rows[] = {
     K("HALF_RATE_SHADING"),   // =1: Steam's Half Rate Shading on a Steam Deck (cfg_driver_env)
     K("HDR_FAKE"),
     K("HDR_FORCE"),
+    K("HELPERS_APART"),
     K("HL_TRACE"),
     K("HOSTFN_FAST"),
     K("HOST_TIME"),
