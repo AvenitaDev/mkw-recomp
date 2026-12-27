@@ -9,8 +9,8 @@ its issue, #N), `### Tested` (what was run from the packages before publishing) 
 **Terrain that is no longer dark on 4 and 6 GB cards, AMD integrated GPUs and the Steam Deck**, **grass, flowers and
 whirlpools back in their places**, **two memory leaks fixed**, **a setup that downloads nothing from NVIDIA**, wide
 screens (21:9, 32:9) finished in the menus, the loading map and the ceremony, and new options: **stereoscopic 3D**,
-**Intel XeSS**, **Dynamic texture quality**, **FXAA**, volumes up to 200 % and DualSense trigger resistance. The game
-should also close less on Windows when memory runs out.
+**Dynamic texture quality**, **FXAA**, volumes up to 200 % and DualSense trigger resistance. The game should also close
+less on Windows when memory runs out.
 
 Thanks to @wazerxo, @v4l3r10, @victoria4dx, @AngeloAscheri, @marcellomassardo-collab, @AvenitaDev, @Xarishark and
 @louisdibiasi.
@@ -77,7 +77,9 @@ Ours:
   787, and 84-126 MB less to download. If it cannot be used, the previous way runs.
 - **Memory that grew by some 400 MB an hour is given back**, in every game.
 - **Intel XeSS** (Settings > Graphics, Windows; `MKW_TEMPORAL=xess`): one more choice of upscaler; its library is downloaded
-  when you pick it. FSR 3.1 and 4 also get the steadier picture their makers ask for.
+  when you pick it. We have only seen it draw on one Radeon, through Wine. A GeForce GTX 1050 Ti cannot run it (its driver
+  lacks a Vulkan extension XeSS needs) and keeps the game's own upscale. Tell us how it goes on yours, above all on an Arc.
+- **FSR 3.1 and 4 get the steadier picture their makers ask for.**
 - **The game's code is read from the disk at the start** instead of during a race's load: the longest frame of a first load
   went from 362-819 to 205-231 ms on a Windows PC with a SATA disk.
 - **FXAA** (Settings > Graphics, off by default): smoother edges over the game's own anti-aliasing (discussion #1338).
@@ -88,7 +90,8 @@ Ours:
 - **DualSense triggers push back in a race** (Settings > Controls, off by default), and the point where ZL and ZR count as
   pressed is a setting. Nobody here has a DualSense: tell us how it feels.
 - **The mouse moves the photo mode's sticker pointer** (`MKW_MOUSE_POINTER`, 1.8.0 and 1.9.0).
-- **Your own profile picture, and one for the Play tile**, in the controller-first start screen (Profiles).
+- **Your own profile picture, and one for the Play tile**, in the controller-first start screen (Profiles). There, the scroll
+  bar can be dragged and the search takes a paste, and a controller axis that never rests no longer moves the pages.
 - **Game 1.0.0 draws the 3D at a wide screen's full width** (#388) instead of stretching 16:9, and fits split screen as the
   newer versions do (#197).
 - **Unlock everything opens Mirror in Knockout Tour and the new rallies of 1.9.0** (#505).
