@@ -1456,6 +1456,16 @@ int vk_tmp_fg_hudless(uint64_t frame, VkTmpPic *out) {   // the present thread
     return 1;
 }
 
+// The last frames that drew a split-screen race, by frame number: written by the replay at each present, read by the
+// present thread, which may be some frames behind.
+static uint64_t split_frames[8];
+static void split_frame_note(uint64_t frame, int views) {
+    if (views > 1) __atomic_store_n(&split_frames[frame % 8], frame, __ATOMIC_RELEASE);
+}
+static int split_frame(uint64_t frame) {
+    return frame && __atomic_load_n(&split_frames[frame % 8], __ATOMIC_ACQUIRE) == frame;
+}
+
 // A game frame with the upscaler on and no picture without the HUD: no pass of it sampled the upscaler's picture, so
 // it is a menu or another full-screen 2D layer (the pause menu, the course vote after a race, the title's menus).
 // Frame generation would interpolate the menu itself: its buttons change colour and its cursor jumps between two game
@@ -1463,13 +1473,17 @@ int vk_tmp_fg_hudless(uint64_t frame, VkTmpPic *out) {   // the present thread
 // "Resume" button in red and white rectangles between two clean game frames; the player: "flash/flicker like crazy").
 // Only once a picture without the HUD has been made (HL.out): an upscaler that never ran (it failed every frame:
 // ui1, DLSS native at 3840x1820 HDR, bad00005) made none, and every frame would have counted as a menu.
+// Nor a split-screen race: it never has that picture (2 players: the game draws no upscale, split_target; 3-4: one per
+// view, or the game's own), so once the title's demo had made one, frame generation stayed paused in every 2-player race
+// (0.1.26, RX 7800 XT, FSR 4: game frames 479 to 47150). Its frames are made from the picture with the HUD, as with
+// the upscaler off. Told by the frame's own shadow-map runs: a frame that draws no race is still a menu.
 int vk_tmp_fg_ui_frame(uint64_t frame) {   // the present thread
     VkImage img;
     VkFormat fmt;
     uint32_t w, h;
     uint64_t f;
     if (vk_tmp_engine() == VK_TMP_OFF || !hl_wanted() || !hlp_read(&img, &fmt, &w, &h, &f)) return 0;
-    return img && f != frame;
+    return img && f != frame && !split_frame(frame);
 }
 
 static int retarget_wanted(uint32_t sw, uint32_t sh) {
@@ -2057,6 +2071,7 @@ void vk_tmp_one_eye(void) {
 
 void vk_tmp_present(uint64_t frame) {
     vk_vrs_present();
+    split_frame_note(frame, vk_exec_frame_views());
     if (wheel_feel_wanted()) wheel_feel_frame();   // the frame's scene cameras to the wheel's road feel
     read_cfg();
     if (!T.right || !T.done) (T.right ? &T.last : &T.last_other)->reset = 1;   // no upscale of the right eye's picture
