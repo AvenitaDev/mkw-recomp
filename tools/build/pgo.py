@@ -13,7 +13,7 @@ Steps (Linux; tools/build/README.md):
   uv run tools/build/pgo.py merge                        # build/pgo/mkw-<ver>.profdata and .json
   uv run tools/build/build.py --pgo build/pgo/mkw-<ver>.profdata   # -O2 with it (objects in build/obj-pgo)
   uv run tools/build/pgo.py check build/pgo/mkw-<ver>.profdata     # does it still fit this checkout?
-  cp build/pgo/mkw-<ver>.profdata tools/prepare/pgo/   # the one the release's runtime and the player's setup use: by
+  cp build/pgo/mkw-<ver>.profdata tools/pgo/   # the one the release's runtime and the player's setup use: by
                                                        # the package's LLVM (22) or older, a newer format is refused
   uv run tools/build/pgo.py top build/pgo/mkw-<ver>.profdata       # its hottest functions
 llvm-profdata comes from the distribution's LLVM (MKW_LLVM_PROFDATA overrides).

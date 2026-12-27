@@ -162,7 +162,7 @@ def test_the_shipped_profile_is_used_where_it_was_measured(tmp_path: Path, monke
     monkeypatch.delenv("MKW_PGO", raising=False)
     monkeypatch.setattr(gamecode.build, "ROOT", tmp_path)
     monkeypatch.setattr(gamecode.build, "ARCH", "x86_64")
-    profile = tmp_path / "tools/prepare/pgo/mkw-100.profdata"
+    profile = tmp_path / "tools/pgo/mkw-100.profdata"
     profile.parent.mkdir(parents=True)
     profile.write_bytes(b"x")
     version = types.SimpleNamespace(number=100)

@@ -81,7 +81,7 @@ def cpu_level() -> str:
 
 
 def game_profile(exefs: Path, target: str) -> Path | None:
-    """The trained profile the game code of this dump is compiled with (tools/prepare/pgo/, build.py --pgo): hot paths
+    """The trained profile the game code of this dump is compiled with (tools/pgo/, build.py --pgo): hot paths
     laid out straight and the hot code in one place. The lifted code's cost is the instruction cache: MKW 1.0.0 runs
     45 000 of 236 688 functions, spread over 200 MB. Two-player race, Ryzen 5 5600X, 27/12/2026: 29 % fewer L1
     instruction cache misses and 7 % less time of the game threads. Linux on x86-64 only, where it was measured;

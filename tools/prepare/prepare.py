@@ -271,7 +271,7 @@ GENERATOR = [
     *sorted((ROOT / "recomp").glob("patches-mkw*.txt")),
 ]  # each version's table
 COMPILER = [*GENERATOR, ROOT / "tools/build/build.py", ROOT / "tools/prepare/gamecode.py",
-            *sorted((ROOT / "tools/prepare/pgo").glob("*.profdata"))]  # fmt: skip
+            *sorted((ROOT / "tools/pgo").glob("*.profdata"))]  # fmt: skip
 
 
 def gamepad_mappings(game: Path) -> None:

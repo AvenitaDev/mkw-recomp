@@ -19,7 +19,7 @@ platform/linux.c.
 --pgo (profile-guided game code, tools/build/pgo.py): "gen" instruments the generated C (objects in build/obj-pgogen,
 build/obj-win-pgogen; build/mkw or build/mkw.exe writes build/pgo/raw/mkw-<pid>.profraw when it exits), a .profdata
 file compiles it at -O2 with that profile (objects in build/obj-pgo, build/obj-win-pgo). Both do the same to the
-runtime. tools/prepare/pgo/ has the trained profiles that the release's runtime and the player's setup use.
+runtime. tools/pgo/ has the trained profiles that the release's runtime and the player's setup use.
 On Windows "gen" builds build/mkw.exe only (not --dist: the game code DLL's counts are not written at exit); a profile
 also builds --dist, being compile flags alone.
 
@@ -337,8 +337,8 @@ def hot_first(out: Path) -> list[str]:
 
 
 def shipped_profile(version: int) -> Path | None:
-    """The trained profile the package carries for a game version (RtGame.version), if any (tools/prepare/pgo/)."""
-    p = ROOT / f"tools/prepare/pgo/mkw-{version}.profdata"
+    """The trained profile the package carries for a game version (RtGame.version), if any (tools/pgo/)."""
+    p = ROOT / f"tools/pgo/mkw-{version}.profdata"
     return p if p.is_file() else None
 
 

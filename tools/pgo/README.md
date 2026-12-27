@@ -1,4 +1,4 @@
-# tools/prepare/pgo
+# tools/pgo
 
 Trained profiles: how often each function and branch ran in training races (clang's indexed format, LLVM 22). They hold
 the addresses of functions and counts, no game code.
