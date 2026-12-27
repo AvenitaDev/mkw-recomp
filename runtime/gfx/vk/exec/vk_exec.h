@@ -281,6 +281,7 @@ typedef struct {
     uint64_t cur;
 } VkExecQueues;
 int vk_exec_queue_swap(VkExecQueues *t, VkExec *ex, uint64_t id);
+void vk_exec_queues_set(const VkExecQueues *t);   // the serial replay goes on from the walk's queue states
 // vk_exec_par.c: a place in a submission's ops. vk_exec_settle moves it to the next op that is not BEGIN, END, JUMP or
 // CALL; 0 past the submission's last op.
 typedef struct {
@@ -296,6 +297,7 @@ int vk_exec_ssbo_at(const VkExec *ex, int st, const GfxShaderRes *r, p_bind_buf 
 // serially itself (a serial head that the rest of the submission did not follow in chunks); 0: walk as usual. diag: a
 // diagnosis that times ops or passes is on (chunks stay off). vk_exec_par_log: the perf line (MKW_TRACE=perf).
 int vk_exec_par(VkExec *ex, const uint64_t *handles, int n, int diag);
+void vk_exec_par_tail(VkExec *ex);   // after vk_exec_par returned 1: what must stay in order (the temporal upscaler's part)
 // MKW_REPLAY_PAR_DRAW_TIMES (vk_exec_dstat.c): a chunk thread's MKW_TRACE=draw stage times, added when its chunk
 // ends, and their report
 void vk_exec_draw_timing_chunk(void);

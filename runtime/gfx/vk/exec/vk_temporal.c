@@ -588,9 +588,13 @@ typedef struct {
     const VkTexImage *tex;   // valid only under the texture lock in the frame it was seen
 } Img;
 
+// Of the draw being recorded, by thread (MKW_REPLAY_PAR's chunks): it takes the jitter (vk_tmp_viewport), it is the
+// scene's (vk_tmp_scene_draw); and whether this thread is recording a chunk now.
+static _Thread_local int draw_jit, draw_scene, in_chunk;
 static PlatMutex tlock = PLAT_MUTEX_INIT;   // the camera capture: MKW_REPLAY_PAR records draws on several threads
 static struct {
     int engine;                  // this frame's engine (read at the present before it)
+    int rest;                    // it has nothing to do this frame: a 2-player race (rest_next)
     int asked;                   // the engine MKW_TEMPORAL asked for at the last read_cfg
     int fsr4_failed;             // FSR 4 did not run on a frame: FSR 3.1 in its place until MKW_TEMPORAL changes
     int xess_failed;             // XeSS did not: the game's own upscale until then
@@ -606,7 +610,7 @@ static struct {
     // this frame
     int cam_ok;
     float cam[CAM_ROWS * 4];
-    uint64_t cam_addr;
+    uint64_t cam_key;            // which pass cam is of (capture_camera): its size and place in the frame
     Img depth;                   // the scene's depth (passes with the camera block)
     Img pre;                     // the tonemapped scene before SMAA (the SMAA blend's tex slot 0)
     VkImage smaa_out;            // the SMAA blend's target: what the game's upscale dispatch reads
@@ -621,12 +625,10 @@ static struct {
     VkImage jdepth;              // last frame's scene depth: draws into it with the camera take the jitter
     uint32_t jw, jh;             // the last upscale's sizes: the scene's, and the width it was upscaled to
     uint32_t jow;
-    int draw_jit;                // the draw being recorded takes the jitter (vk_tmp_viewport)
     uint64_t jit_draws;
     uint32_t mip_w, mip_ow;      // the last upscale's widths, scene and output
     float mip;                   // the bias in use (vk_sampler_scene_bias)
     uint32_t scene_draws;        // the scene's draws of this frame so far
-    int draw_scene;              // the draw being recorded is the scene's (vk_tmp_scene_draw)
     // camera history
     struct {
         double vp[16];
@@ -761,11 +763,64 @@ static float halton(uint32_t i, uint32_t b) {
     return r;
 }
 
-int vk_tmp_in_order(void) { return __atomic_load_n(&T.engine, __ATOMIC_RELAXED) != VK_TMP_OFF; }
+static unsigned split_views;   // position in the game's sequence of per-view upscales, reset at present
+
+// The upscaler rests in a split-screen race without an upscale: 2 players never have one, 3-4 none when the 3D has the
+// screen target's size already. It never runs there, but its hooks kept the replay on one thread (vk_exec_par.c). After
+// REST_AFTER frames in a row with several views and no upscale, the draws are recorded as with the upscaler off, in
+// chunks, until a frame that is not one of those. The first frame after them still rests; an upscale in it is made by
+// plain_scale. Measured with a 2-player race start, Ryzen 5 5600X, RX 7800 XT, FSR 4 against the upscaler off
+// (26/12/2026): replay 17.8 against 11.2 ms, the frame 23.3 against 18.6 ms. MKW_TEMPORAL_REST=0 keeps it in order
+// ("ab": in the A blocks).
+#define REST_AFTER 60
+static int rest_next(int views, int upscaled) {   // the replay, at each present
+    static int mode = -1, run;
+    if (mode < 0) mode = rt_knob("TEMPORAL_REST", "1");
+    run = views > 1 && !upscaled ? run + (run < REST_AFTER) : 0;
+    return run >= REST_AFTER && RT_KNOB_ON(mode);
+}
+
+static int engine_now(void) { return T.rest ? VK_TMP_OFF : T.engine; }   // of the draw being recorded
+
+// Where the upscaler begins in a submission: the draw of the SMAA blend, known by its program (seen at every upscale
+// recorded in order). What comes before it, the scene, only takes the frame's jitter and leaves the camera, so it may go
+// in chunks; from the blend on the replay thread records in order (vk_exec_par.c plan, vk_exec_par_tail). A frame goes
+// this way when the one before had its upscale: the blend's program and the scene's depth are known then.
+// MKW_TEMPORAL_PAR=0 keeps the whole frame in order ("ab": in the A blocks).
+#define BLENDS 8
+static uint64_t blend_ser[BLENDS];
+static unsigned blend_n;
+static uint64_t blend_lost;   // blends found inside a chunk (a program not seen before): that frame has no upscale
+
+static void blend_note(uint64_t serial) {
+    plat_mutex_lock(&tlock);
+    unsigned i = 0;
+    while (i < BLENDS && blend_ser[i] != serial) i++;
+    if (i == BLENDS) __atomic_store_n(&blend_ser[blend_n++ % BLENDS], serial, __ATOMIC_RELAXED);
+    plat_mutex_unlock(&tlock);
+}
+
+int vk_tmp_blend_prog(uint64_t serial) {
+    for (int i = 0; serial && i < BLENDS; i++)
+        if (__atomic_load_n(&blend_ser[i], __ATOMIC_RELAXED) == serial) return 1;
+    return 0;
+}
+
+void vk_tmp_chunk(int on) { in_chunk = on; }
+
+int vk_tmp_upscales(void) { return engine_now() != VK_TMP_OFF; }
+
+int vk_tmp_in_order(void) {   // the replay thread, before a submission
+    static int mode = -1;
+    if (engine_now() == VK_TMP_OFF) return 0;
+    if (mode < 0) mode = rt_knob("TEMPORAL_PAR", "1");
+    // the blend seen or the upscale made already: the rest of the frame uses its picture (the HUD's passes)
+    return !RT_KNOB_ON(mode) || !blend_n || !T.jdepth || T.right || T.done || split_views || T.smaa_out;
+}
 
 void vk_tmp_viewport(const VkExec *ex, VkViewport *v) {
     (void)ex;
-    if (!T.draw_jit) return;
+    if (!draw_jit) return;
     v->x += T.jx;
     v->y += T.jy;   // the y-flipped viewport (record_fixed): its origin is the bottom row; moving it down moves the picture down
 }
@@ -786,7 +841,7 @@ static void next_jitter(uint32_t rw, uint32_t ow, uint32_t draws) {
     if (draws < MODEL_DRAWS) T.jx = T.jy = 0;
 }
 
-int vk_tmp_scene_draw(void) { return T.draw_scene && T.mip != 0; }
+int vk_tmp_scene_draw(void) { return draw_scene && T.mip != 0; }
 
 // The finest: past it, the normal and material maps (linear BC7) turn single pixels of the small scene into highlights
 // that the bloom spreads before the upscaler can average them. Measured on a start line, 1280x720 to 2560x1440 (the
@@ -819,18 +874,28 @@ static int scene_pass(const VkExec *ex) {
            ex->pass_w >= 320 && ex->pass_h >= 180;
 }
 
+// The frame's camera and depth are those of the first pass of the largest size (reflections and the like draw smaller).
+// Chunks record passes out of order, so a pass is known by a key, the largest wins: its size, then the earlier
+// submission and place in it.
+static uint64_t cam_key(uint32_t area, uint64_t sub, uint64_t pos) {
+    if (sub > 0xff) sub = 0xff;
+    if (pos > 0xffffff) pos = 0xffffff;
+    return (uint64_t)area << 32 | (0xffffffffu - (uint32_t)(sub << 24 | pos));
+}
+
+static uint64_t frame_fence;   // the submission recorded last at the present before this frame
+
 static void capture_camera(VkExec *ex) {
     const p_bind_buf *u = &ex->ubo[0][1];   // vertex c4
     if (u->size != CAM_BYTES || !u->addr) return;
-    if (T.cam_ok && T.cam_addr == u->addr && (T.depth.image == ex->depth.image || ex->pass_w * ex->pass_h <= T.depth.w * T.depth.h))
-        return;   // once per frame: the first pass of the largest size
+    uint64_t key = cam_key(ex->pass_w * ex->pass_h, ex->fence - frame_fence, vk_exec_op_pos());
+    if (key <= __atomic_load_n(&T.cam_key, __ATOMIC_RELAXED)) return;
     const uint8_t *b = vk_usnap_peek(u->addr, CAM_ROWS * 16, 256);
     if (!b) b = (const uint8_t *)(uintptr_t)u->addr;   // guest memory: what the game wrote last
     plat_mutex_lock(&tlock);
-    // the largest scene of the frame wins: reflections and the like draw smaller
-    if (!T.cam_ok || ex->pass_w * ex->pass_h > T.depth.w * T.depth.h) {
+    if (key > T.cam_key) {
         vk_st_rows(b, sizeof T.cam, (uint8_t *)T.cam);
-        T.cam_ok = 1, T.cam_addr = u->addr;
+        T.cam_ok = 1, __atomic_store_n(&T.cam_key, key, __ATOMIC_RELAXED);
         T.depth = (Img){ex->depth.image, ex->depth.format, VK_IMAGE_ASPECT_DEPTH_BIT,
                         ex->depth.img ? ex->depth.img->usage : 0, ex->depth.width, ex->depth.height, NULL};
     }
@@ -839,7 +904,6 @@ static void capture_camera(VkExec *ex) {
 
 static int run_upscaler(VkExec *ex, const Img *color, const Img *out, unsigned view, int via_draw);
 static void trace_hash(const char *what, uint64_t h, const VkExec *ex);
-static unsigned split_views;   // position in the game's sequence of per-view upscales, reset at present
 static int split_dispatch(uint32_t out_w, int groups_x);
 static int split_size(uint32_t w, uint32_t h, uint32_t scene_w, uint32_t scene_h);
 unsigned vk_tmp_ffx_view;
@@ -870,7 +934,7 @@ int vk_tmp_draw(VkExec *ex, const GfxShader *vs, const GfxShader *fs) {
             wheel_feel_camera((uintptr_t)u->addr, (const float *)(b + 11 * 16), ex->pass_w, ex->pass_h);
         }
     }
-    if (T.engine != VK_TMP_OFF && vs) {
+    if (engine_now() != VK_TMP_OFF && vs) {
         const p_bind_buf *u = &ex->ubo[0][1];
         int cam = u->size == CAM_BYTES && u->addr;
         if (cam && scene_pass(ex)) capture_camera(ex);
@@ -879,7 +943,8 @@ int vk_tmp_draw(VkExec *ex, const GfxShader *vs, const GfxShader *fs) {
         scene = cam && T.jdepth && scene_pass(ex) && ex->pass_w == T.jw && ex->pass_h == T.jh;
         jit = scene && T.debug != 3;
     }
-    T.draw_scene = scene, T.scene_draws += (uint32_t)scene;
+    draw_scene = scene;
+    if (scene) __atomic_fetch_add(&T.scene_draws, 1, __ATOMIC_RELAXED);
     {
         static int on = -1, n;
         if (on < 0) on = cfg_get("MKW_TEMPORAL_TRACE") ? atoi(cfg_get("MKW_TEMPORAL_TRACE")) : 0;
@@ -893,18 +958,23 @@ int vk_tmp_draw(VkExec *ex, const GfxShader *vs, const GfxShader *fs) {
         }
     }
     if (jit && seg_cap) seg_bad(SEGB_TEMPORAL);   // MKW_SEG: the jitter changes every frame
-    if (jit != T.draw_jit) T.draw_jit = jit, ex->dirty |= VK_EXEC_DIRTY_VIEWPORT;
-    if (jit) T.jit_draws++;
+    if (jit != draw_jit) draw_jit = jit, ex->dirty |= VK_EXEC_DIRTY_VIEWPORT;
+    if (jit) __atomic_fetch_add(&T.jit_draws, 1, __ATOMIC_RELAXED);
     // the SMAA blend is followed also with the upscaler off: the game's own upscale after it draws black in this port
     // (vanilla runs with 3D lines below the screen's, 15/11/2026), and vk_tmp_dispatch then scales it itself
     int fxaa = T.engine == VK_TMP_OFF && vk_fxaa_on();   // the upscalers smooth the edges themselves
     int vrs = vk_ctx()->vrs_tile != 0;
     if (!fs || (T.done && !split_views) ||
-        (T.engine == VK_TMP_OFF && !fxaa && !vrs && romfs_resolution_scene_permille() >= 1000))
+        (engine_now() == VK_TMP_OFF && !fxaa && !vrs && romfs_resolution_scene_permille() >= 1000))
         return 1;
     int smaa = smaa_pass(fs);
     if (smaa) trace_hash("fs-smaa", prog_key(fs), ex);
     if (smaa != 3) return 1;
+    blend_note(ex->prog ? ex->prog->serial : 0);
+    if (in_chunk && engine_now() != VK_TMP_OFF) {   // next time the walk stops before it
+        __atomic_fetch_add(&blend_lost, 1, __ATOMIC_RELAXED);
+        return 1;
+    }
     if (seg_cap) seg_bad(SEGB_TEMPORAL);   // MKW_SEG: the blend may record the upscaler
     // The SMAA blend: its tex slot 0 is the tonemapped scene. With the screen at the scene's size (native) it writes
     // the screen target, and the upscaler takes its place; else the upscale dispatch comes after it.
@@ -930,7 +1000,7 @@ int vk_tmp_draw(VkExec *ex, const GfxShader *vs, const GfxShader *fs) {
     if (vrs) vk_vrs_mask(ex, game_view(&pre, VK_IMAGE_ASPECT_COLOR_BIT), pre.w, pre.h);
     if (fxaa)
         vk_fxaa_apply(ex, pre.image, game_view(&pre, VK_IMAGE_ASPECT_COLOR_BIT), pre.format, pre.usage, pre.w, pre.h);
-    if (T.engine == VK_TMP_OFF) return 1;
+    if (engine_now() == VK_TMP_OFF) return 1;
     if (!ex->color[0].image || ex->color[0].width != pre.w || ex->color[0].height != pre.h) return 1;
     if (!T.cam_ok || T.done || split_views) return 1;
     // native: is this the screen target? The screen target is the one the HUD draws into, of the screen's size; the
@@ -987,7 +1057,7 @@ static int plain_scale_view(VkExec *ex, const Img *in, const Img *out, unsigned 
 static int plain_scale(VkExec *ex, const Img *in, const Img *out) { return plain_scale_view(ex, in, out, 0); }
 
 int vk_tmp_dispatch(VkExec *ex, const GfxShader *cs, int groups_x) {
-    T.draw_scene = 0;
+    draw_scene = 0;
     if (!T.smaa_out) return 0;
     // the game's upscale: the first dispatch after the SMAA blend that reads the blend's output (tex slot 0) and writes
     // a larger image (img slot 1). Its program changes with the ratio (5d920a71d444c084 at 1.25x, cc1d4db34f244182 at
@@ -1012,17 +1082,17 @@ int vk_tmp_dispatch(VkExec *ex, const GfxShader *cs, int groups_x) {
     // a 3-4 player view: per view with an engine that keeps a history per view (splits_views), else the game's upscale
     int split = split_views < 4 && split_dispatch(out.w, groups_x);
     T.scene_w = split ? in.w * 2 : in.w, T.scene_h = split ? in.h * 2 : in.h;
-    if (split && !splits_views(T.engine)) {
+    if (split && !splits_views(engine_now())) {   // at rest too: plain_scale would take one view for the whole picture
         // no T.done this frame: vk_tmp_present resets the history and drops the jitter of the frames after
         static int told;
-        if (T.engine != VK_TMP_OFF && !told++)
+        if (engine_now() != VK_TMP_OFF && !told++)
             rt_log("temporal: split screen of 3-4 players: the game's own upscale in each view, %s keeps one history",
                    T.engine == VK_TMP_FSR4 ? "FSR 4" : T.engine == VK_TMP_XESS ? "XeSS" : "FSR 3.1 on Windows");
         return 0;
     }
     if (split) out.w /= 2, out.h /= 2;
     if (T.done && !split) return plain_scale(ex, &in, &out);   // the blend took it before the dispatch was known
-    if (T.engine == VK_TMP_OFF) return plain_scale(ex, &in, &out);
+    if (engine_now() == VK_TMP_OFF) return plain_scale(ex, &in, &out);
     uint64_t hh = spv_hash(cs);
     static uint64_t told[8];
     for (int i = 0; i < 8; i++) {
@@ -1038,7 +1108,7 @@ int vk_tmp_dispatch(VkExec *ex, const GfxShader *cs, int groups_x) {
     if (split) {
         // The next SMAA/upscale pair belongs to a new view, even if it uses the same depth image.
         plat_mutex_lock(&tlock);
-        T.cam_ok = 0, T.cam_addr = 0;
+        T.cam_ok = 0, __atomic_store_n(&T.cam_key, 0, __ATOMIC_RELAXED);
         T.depth = (Img){0};
         plat_mutex_unlock(&tlock);
     }
@@ -2043,7 +2113,7 @@ static void release_images(void) {
 // What a frame collects on its way to the upscale, and the screen target it left: none yet.
 static void picture_begins(void) {
     plat_mutex_lock(&tlock);
-    T.cam_ok = 0, T.cam_addr = 0;
+    T.cam_ok = 0, __atomic_store_n(&T.cam_key, 0, __ATOMIC_RELAXED);
     T.depth = (Img){0};
     plat_mutex_unlock(&tlock);
     T.pre = (Img){0};
@@ -2075,7 +2145,9 @@ void vk_tmp_one_eye(void) {
 
 void vk_tmp_present(uint64_t frame) {
     vk_vrs_present();
-    split_frame_note(frame, vk_exec_frame_views());
+    int views = vk_exec_frame_views();
+    split_frame_note(frame, views);
+    int rest = rest_next(views, T.done || split_views || T.right || T.upscale_frame == T.frame);
     if (wheel_feel_wanted()) wheel_feel_frame();   // the frame's scene cameras to the wheel's road feel
     read_cfg();
     if (!T.right || !T.done) (T.right ? &T.last : &T.last_other)->reset = 1;   // no upscale of the right eye's picture
@@ -2084,7 +2156,7 @@ void vk_tmp_present(uint64_t frame) {
         if (!T.done) T.last.reset = 1;   // a frame without the upscaler (a menu): the next one starts a new history
         next_jitter(T.jw, T.jow, T.scene_draws);
     }
-    T.draw_scene = 0, T.scene_draws = 0;
+    draw_scene = 0, T.scene_draws = 0;
     float mip = T.engine == VK_TMP_OFF || T.no_mip ? 0 : T.done ? mip_bias(T.mip_w, T.mip_ow) : T.mip;
     if (mip != T.mip) {
         T.mip = mip;
@@ -2093,10 +2165,10 @@ void vk_tmp_present(uint64_t frame) {
     }
     if (frame >= T.log_frame + 600 && (T.evals || T.engine != VK_TMP_OFF)) {
         rt_log("temporal: %llu evaluations, jittered draws %llu, frames without a camera at the upscale %llu, the game's "
-               "previous camera equal to ours %llu / differing %llu, failures %llu, plain scales %llu",
+               "previous camera equal to ours %llu / differing %llu, failures %llu, plain scales %llu, blends inside a chunk %llu",
                (unsigned long long)T.evals, (unsigned long long)T.jit_draws, (unsigned long long)T.cams_miss,
                (unsigned long long)T.prev_match, (unsigned long long)T.prev_differ, (unsigned long long)T.fails,
-               (unsigned long long)T.plain);
+               (unsigned long long)T.plain, (unsigned long long)blend_lost);
         T.log_frame = frame;
     }
     picture_begins();
@@ -2106,6 +2178,14 @@ void vk_tmp_present(uint64_t frame) {
         rt_log("temporal: the screen target at %ux%u in %llu frames (%llu passes moved there)", R.big.w, R.big.h,
                (unsigned long long)RT.frames, (unsigned long long)RT.swaps);
     if (!T.done) T.jdepth = VK_NULL_HANDLE;   // no upscale this frame: nothing to jitter for
+    if (rest != T.rest) {
+        static int told;
+        if (told++ < 8)
+            rt_log("temporal: %s at frame %llu", rest ? "a split-screen race without an upscale: the upscaler rests"
+                                                      : "the upscaler is back", (unsigned long long)frame);
+        T.rest = rest;
+    }
+    frame_fence = vk_exec_recording_fence();
     T.done = 0;
     T.frame = frame + 1;
 }

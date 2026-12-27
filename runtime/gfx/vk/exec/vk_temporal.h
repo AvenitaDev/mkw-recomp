@@ -40,6 +40,9 @@ int vk_tmp_scene_draw(void);   // 1 while the draw being recorded is the scene's
 // 1 while the upscaler is on: its hooks follow the frame's draws in order (the camera, the jitter, the SMAA blend before
 // the upscale dispatch, the last pass after it), so MKW_REPLAY_PAR records the submission serially (vk_exec_par.c).
 int vk_tmp_in_order(void);
+int vk_tmp_upscales(void);                 // the upscaler runs on this frame's draws (not off, not at rest)
+int vk_tmp_blend_prog(uint64_t serial);    // the program is the SMAA blend's: a submission in chunks is in order from its draw on
+void vk_tmp_chunk(int on);                 // this thread begins or ends recording a chunk
 void vk_tmp_right_eye(void);   // stereoscopic 3D (vk_stereo.c): the frame's scene is drawn once more, for the right eye
 void vk_tmp_one_eye(void);     // 3D was turned off: what the right eye's upscales kept goes when the GPU is done with it
 void vk_tmp_present(uint64_t frame);   // the replay thread, at each game present

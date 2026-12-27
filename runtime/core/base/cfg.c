@@ -745,6 +745,8 @@ static const CfgRow rows[] = {
     K("TEMPORAL_KART_DEPTH"),
     K("TEMPORAL_MIP"),
     K("TEMPORAL_NGX"),
+    K("TEMPORAL_PAR"),
+    K("TEMPORAL_REST"),
     K("TEMPORAL_RETARGET"),
     K("TEMPORAL_SIZES"),
     K("TEMPORAL_TRACE"),
