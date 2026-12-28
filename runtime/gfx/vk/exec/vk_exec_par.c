@@ -258,6 +258,7 @@ static void early_walk(void *u) {
         while (!EW.go) plat_cond_wait(&EW.cv, &EW.m);
         EW.go = 0;
         plat_mutex_unlock(&EW.m);
+        vk_place_helper();
         const Pos first = {0, 0, nvn_op_first(EW.handles[0]), {0}};
         if (EW.scan) EW.all = prescan(&first, EW.handles, EW.n, &EW.nupd, &EW.ncond, &EW.nqueue);
         if (EW.writes) {
