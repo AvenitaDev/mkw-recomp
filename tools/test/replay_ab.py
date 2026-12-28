@@ -9,8 +9,10 @@ its 95 % interval over the pairs; the pictures of the first pair are compared fr
 A capture of few frames is noisy: `race` (4) gave +-0.9 ms of GPU over 5 pairs, 8 minutes; race2pl (82) and race4pl (70)
 are the ones for a time, any for the picture (--pairs 0).
 
-Usage: uv run tools/test/replay_ab.py CAPTURE[,CAPTURE...] --b MKW_X=1 [--a MKW_X=0] [--bin-b PATH] [--pairs 6]
-       (--a and --b: settings, as many as needed; --bin-b: another build/mkw for B; --pairs 0: the pictures only)
+Usage: uv run tools/test/replay_ab.py CAPTURE[,CAPTURE...] --b MKW_X=1 [--a MKW_X=0] [--bin-b PATH] [--pairs 6] [--par]
+       (--a and --b: settings, as many as needed; --bin-b: another build/mkw for B; --pairs 0: the pictures only;
+       --par: recorded in chunks, as the game does, for the MKW_REPLAY_PAR_* settings, which a serial replay ignores:
+       two comparisons of 28/12/2026, #1410 and #1421, were queued without it and would have said "no difference")
 """
 
 from __future__ import annotations
@@ -29,7 +31,7 @@ sys.path.insert(0, str(ROOT / "tools/runner"))
 from abstat import t95  # noqa: E402
 
 END = re.compile(r"submits replayed in [\d.]+ ms, \d+ presents")
-CPU = re.compile(r"cap: frame \d+: submits [\d.]+ ms \(CPU ([\d.]+) ms\)")
+CPU = re.compile(r"cap: frame \d+: submits ([\d.]+) ms \(CPU ([\d.]+) ms\)")
 # vk_passtime.c, at the replay's end: "outside" is the loads between passes and the GPU waiting, 99 % of a short replay
 GPU = re.compile(r"vk: GPU ms per frame by pass size .*?\(all ([\d.]+);.*?\); outside ([\d.]+)")
 
@@ -40,13 +42,14 @@ def order(pairs: int) -> list[str]:
 
 
 def times(log: str) -> dict[str, float]:
-    """ms per present of one replay's log: the GPU in passes and programs, the recording's CPU past the first frame (it
-    loads everything)."""
+    """ms per present of one replay's log: the GPU in passes and programs, the recording's CPU and its time on the clock
+    (what chunks shorten: their CPU is spread over threads) past the first frame (it loads everything)."""
     out: dict[str, float] = {}
     if not END.search(log):
         return out
-    if cpu := [float(x) for x in CPU.findall(log)][1:]:
-        out["cpu"] = statistics.median(cpu)
+    if submits := CPU.findall(log)[1:]:
+        out["cpu"] = statistics.median(float(cpu) for _, cpu in submits)
+        out["wall"] = statistics.median(float(wall) for wall, _ in submits)
     if g := GPU.search(log):
         out["gpu"] = round(float(g[1]) - float(g[2]), 3)
     return out
@@ -63,15 +66,17 @@ def verdict(a: list[float], b: list[float]) -> str:
     return f"A {base:.2f}, B {base + mean:.2f} ms a present; B - A {mean:+.2f} +- {half:.2f} (95 %, {len(d)} pairs): {said}"
 
 
-def replay(cap: Path, name: str, sets: list[str], binary: Path | None) -> str:
-    env = {**os.environ, "MODES": "serial", "COMPARE": "0", "MKW_GPU_CLOCKS": os.environ.get("MKW_GPU_CLOCKS", "peak"),
+def replay(cap: Path, name: str, sets: list[str], binary: Path | None, mode: str) -> str:
+    env = {**os.environ, "MODES": mode, "COMPARE": "0", "MKW_GPU_CLOCKS": os.environ.get("MKW_GPU_CLOCKS", "peak"),
            "MKW_PASS_TIMING": os.environ.get("MKW_PASS_TIMING", "1"), **dict(s.split("=", 1) for s in sets)}  # fmt: skip
     if binary:
         env["REPLAY_BIN"] = str(binary)
-    r = subprocess.run(["tools/test/replay.sh", str(cap), name], cwd=ROOT, env=env, capture_output=True, text=True, check=False)
-    log = cap / name / "serial.log"
+    r = subprocess.run(
+        ["tools/test/replay.sh", str(cap), name], cwd=ROOT, env=env, capture_output=True, text=True, check=False
+    )
+    log = cap / name / f"{mode}.log"
     text = log.read_text(errors="replace") if log.exists() else ""
-    if not END.search(text):   # the exit code alone also says that the picture differs from the game's
+    if not END.search(text):  # the exit code alone also says that the picture differs from the game's
         sys.exit(f"replay_ab: {cap.name} {name} did not reach the end:\n{(r.stdout + r.stderr)[-1500:]}")
     return text
 
@@ -83,22 +88,28 @@ def main() -> None:
     ap.add_argument("--b", nargs="*", default=[], metavar="MKW_X=Y")
     ap.add_argument("--bin-b", type=Path)
     ap.add_argument("--pairs", type=int, default=6)
+    ap.add_argument("--par", action="store_true", help="record in chunks (MKW_REPLAY_PAR=1)")
     a = ap.parse_args()
+    mode = "par" if a.par else "serial"
     if not a.b and not a.bin_b:
         ap.error("nothing differs: give --b or --bin-b")
     if bad := [s for s in a.a + a.b if "=" not in s]:
         ap.error(f"not NAME=VALUE: {' '.join(bad)}")
+    if not a.par and (chunks := [s for s in a.a + a.b if re.match(r"MKW_(REPLAY|TEMPORAL)_PAR", s)]):
+        ap.error(f"a serial replay ignores {' '.join(chunks)}: add --par")
     sides = {"A": (a.a, None), "B": (a.b, a.bin_b.resolve() if a.bin_b else None)}
     for word in a.captures.split(","):
         cap = Path(word) if Path(word, "capture.zst").exists() else ROOT / "build/cap" / word
         got: dict[str, list[dict[str, float]]] = {"A": [], "B": []}
         for i, side in enumerate(order(max(1, a.pairs))):
             # the first pair's pictures stay for dircmp; the rest write over one folder
-            got[side].append(times(replay(cap, f"ab-{side}" if i < 2 else "ab-more", *sides[side])))
-        shown = subprocess.run(["uv", "run", "tools/imagen/dircmp.py", str(cap / "ab-A/serial"), str(cap / "ab-B/serial"),
+            got[side].append(times(replay(cap, f"ab-{side}" if i < 2 else "ab-more", *sides[side], mode)))
+        shown = subprocess.run(["uv", "run", "tools/imagen/dircmp.py", str(cap / "ab-A" / mode), str(cap / "ab-B" / mode),
                                 "--worst", "2"], cwd=ROOT, capture_output=True, text=True, check=False).stdout  # fmt: skip
-        print(f"== {cap.name}: " + " ".join(ln for ln in shown.splitlines() if "frames:" in ln or ln.startswith("worst")))
-        for what in ("gpu", "cpu"):
+        print(
+            f"== {cap.name}: " + " ".join(ln for ln in shown.splitlines() if "frames:" in ln or ln.startswith("worst"))
+        )
+        for what in ("gpu", "cpu", "wall"):
             x, y = ([t[what] for t in got[s] if what in t] for s in "AB")
             if a.pairs and x and len(x) == len(y):
                 print(f"  {what}: {verdict(x, y)}", flush=True)

@@ -8,6 +8,8 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 
+import pytest
+
 SOURCE = Path(__file__).resolve().parents[3] / "tools/test/replay_ab.py"
 spec = importlib.util.spec_from_file_location("replay_ab", SOURCE)
 assert spec and spec.loader
@@ -27,10 +29,26 @@ def test_verdict_with_its_noise() -> None:
 
 
 def test_reads_the_times_of_a_log() -> None:
-    log = ("[host] cap: frame 1857: submits 23024.9 ms (CPU 18208.8 ms)\n"
-           "[host] cap: frame 1858: submits 534.6 ms (CPU 286.0 ms)\n[host] cap: frame 1859: submits 448.1 ms (CPU 270.0 ms)\n"
-           "[host] vk: GPU ms per frame by pass size and compute program at frame 1860 (all 3211.01; compute 1.74 in 119.0 "
-           "dispatches); outside 3199.95; 1280x720 5.25 (11.5 passes)\n"
-           "replay: f: state 7.7 s (4160 MiB of memory), 8 submits replayed in 200.0 ms, 4 presents, 0 validation errors\n")
-    assert ab.times(log) == {"cpu": 278.0, "gpu": 11.06}
+    log = (
+        "[host] cap: frame 1857: submits 23024.9 ms (CPU 18208.8 ms)\n"
+        "[host] cap: frame 1858: submits 534.6 ms (CPU 286.0 ms)\n[host] cap: frame 1859: submits 448.1 ms (CPU 270.0 ms)\n"
+        "[host] vk: GPU ms per frame by pass size and compute program at frame 1860 (all 3211.01; compute 1.74 in 119.0 "
+        "dispatches); outside 3199.95; 1280x720 5.25 (11.5 passes)\n"
+        "replay: f: state 7.7 s (4160 MiB of memory), 8 submits replayed in 200.0 ms, 4 presents, 0 validation errors\n"
+    )
+    assert ab.times(log) == {"cpu": 278.0, "wall": 491.35, "gpu": 11.06}
     assert ab.times("FATAL") == {}
+
+
+def test_a_serial_replay_refuses_the_settings_of_chunks(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ran: list[str] = []
+    monkeypatch.setattr(ab, "replay", lambda *a: ran.append(a[-1]) or "")
+    monkeypatch.setattr("sys.argv", ["replay_ab.py", "race", "--b", "MKW_REPLAY_PAR_COST=1", "--pairs", "0"])
+    with pytest.raises(SystemExit):
+        ab.main()
+    assert not ran and "add --par" in capsys.readouterr().err
+    monkeypatch.setattr("sys.argv", ["replay_ab.py", "race", "--par", "--b", "MKW_REPLAY_PAR_COST=1", "--pairs", "0"])
+    ab.main()
+    assert ran == ["par", "par"]
