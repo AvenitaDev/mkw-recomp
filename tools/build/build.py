@@ -18,7 +18,7 @@ platform/linux.c.
 
 --pgo (profile-guided game code, tools/build/pgo.py): "gen" instruments the generated C (objects in build/obj-pgogen,
 build/obj-win-pgogen; build/mkw or build/mkw.exe writes build/pgo/raw/mkw-<pid>.profraw when it exits), a .profdata
-file compiles it at -O2 with that profile (objects in build/obj-pgo, build/obj-win-pgo). Both do the same to the
+or .profdata.zst file compiles it at -O2 with that profile (objects in build/obj-pgo, build/obj-win-pgo). Both do the same to the
 runtime. tools/pgo/ has the trained profiles that the release's runtime and the player's setup use.
 On Windows "gen" builds build/mkw.exe only (not --dist: the game code DLL's counts are not written at exit); a profile
 also builds --dist, being compile flags alone.
@@ -297,12 +297,7 @@ def pgo_flags(pgo: str, target: "Target", dist: bool) -> tuple[list[str], list[s
     src = Path(pgo)
     if not src.is_file():
         sys.exit(f"--pgo: {src} not found")
-    data = src.read_bytes()
-    dst = ROOT / "build/pgo" / f"use-{hashlib.sha256(data).hexdigest()[:16]}.profdata"
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    if not dst.exists():
-        dst.write_bytes(data)
-    PROFILE_USE[:] = profile_use(dst)
+    PROFILE_USE[:] = profile_use(unpack_profile(src, ROOT / "build/pgo"))
     if dist or target is WINDOWS:
         return [], []
     # One executable: clang gives the hot game functions sections of their own (.text.hot.) and lld sorts by the
@@ -317,6 +312,21 @@ def pgo_flags(pgo: str, target: "Target", dist: bool) -> tuple[list[str], list[s
 # LIGHT_PASSES the code means the same, and a release's runtime, built without the game code, must fit the library the
 # player's setup builds with the profile (tools/prepare/gamecode.py).
 PROFILE_USE: list[str] = []
+
+
+def unpack_profile(src: Path, folder: Path) -> Path:
+    """A copy of the profile clang can read, in folder, named after its content; tools/pgo/ keeps them as .zst (14.7 MB
+    are 2.2)."""
+    data = src.read_bytes()
+    if src.suffix == ".zst":
+        from compression import zstd  # Python 3.14: this file also loads on older ones, which never get here
+
+        data = zstd.decompress(data)
+    dst = folder / f"use-{hashlib.sha256(data).hexdigest()[:16]}.profdata"
+    if not dst.is_file() or dst.stat().st_size != len(data):
+        folder.mkdir(parents=True, exist_ok=True)
+        dst.write_bytes(data)
+    return dst
 
 
 def profile_use(profile: Path) -> list[str]:
@@ -338,7 +348,7 @@ def hot_first(out: Path) -> list[str]:
 
 def shipped_profile(version: int) -> Path | None:
     """The trained profile the package carries for a game version (RtGame.version), if any (tools/pgo/)."""
-    p = ROOT / f"tools/pgo/mkw-{version}.profdata"
+    p = ROOT / f"tools/pgo/mkw-{version}.profdata.zst"
     return p if p.is_file() else None
 
 

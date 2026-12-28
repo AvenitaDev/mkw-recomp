@@ -145,7 +145,7 @@ SOURCES = ["recomp", "sm86", "tools/build/build.py", "tools/build/icon.py", "too
            "runtime/ui/fonts/NotoSansDevanagari-Syllables-ExtraBold.ttf",
            "tools/i18n/game_fonts_uk.py", "tools/i18n/glyph_shapes.py", "i18n/game",
            "tools/shaders/extract.py", "tools/shaders/translate.py", "tools/shaders/shaderc_lib.py",
-           "tools/shaders/pipeline_pairs.py", "tools/shaders/pack.py", "tools/shaders/renodx.py",
+           "tools/shaders/pipeline_pairs.py", "tools/shaders/pack.py", "tools/shaders/renodx.py", "tools/pgo",
            "runtime/cpu",
            "runtime/core/boot/gamelib.h",
            "tools/github/signatures.toml"]  # fmt: skip  (the known errors tools/prepare/lastrun.py names)

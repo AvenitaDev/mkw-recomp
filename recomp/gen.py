@@ -522,10 +522,12 @@ class Emitter:
                         raise patches.PatchError(f'{a:#x}: outside branch into the span at {s:#x}')
             self.stats['spans'] += 1
 
-        # Calls up to each instruction: a loop with none needs a compiler barrier on its back-edge (below).
+        # Calls clang cannot see into, up to each instruction: a loop with none needs a compiler barrier on its
+        # back-edge (below). A call to a game function is not one: with a profile clang inlines it (#1412: 19 655 of
+        # 1.0.0's, which left 356 loops with neither a call nor a barrier).
         calls = [0]
         for ins in insns:
-            calls.append(calls[-1] + (ins.kind in ('bl', 'blr', 'trap')))
+            calls.append(calls[-1] + (ins.kind in ('blr', 'trap') or (ins.kind == 'bl' and ins.target not in starts)))
 
         k = None
         for i, ins in enumerate(insns):
@@ -553,7 +555,7 @@ class Emitter:
                     j = f'rt_spin_gate(c, {hx(ins.target)}); {j}'   # a pass of a spin wait
                     self.stats['spin_gates'] += 1
                 elif entry <= ins.target <= a and calls[i] == calls[(ins.target - entry) // 4]:
-                    # A loop without calls: guest loads are plain C loads, so clang may hoist one another thread
+                    # A loop without such calls: guest loads are plain C loads, so clang may hoist one another thread
                     # changes out of the loop and leave a jmp to itself (MKW main+0x27ebb20). The barrier makes
                     # every pass reload memory, as the guest does.
                     j = f'__asm__ volatile("" ::: "memory"); {j}'

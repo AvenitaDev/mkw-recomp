@@ -115,7 +115,8 @@ def compile_game(
         flags = [f.replace("-march=x86-64-v3", "-march=x86-64-v2") for f in flags]
     profile = game_profile(exefs, target)
     if profile:
-        flags = [f for f in flags if f not in build.LIGHT_FLAGS] + build.profile_use(profile)
+        unpacked = build.unpack_profile(profile, work / "pgo")
+        flags = [f for f in flags if f not in build.LIGHT_FLAGS] + build.profile_use(unpacked)
     level = "-O2" if profile else "-O1"
     if Path(cc[0]).stem == "zig":
         # zig cc turns -O1 into -O2 with both vectorizers, keeps frame pointers, adds debug info and UBSan, and spells
@@ -295,9 +296,10 @@ def object_key(base: str, src: Path, flags: list[str], gen: Path) -> str:
     11/11/2026). Paths leave the key: the AppImage mounts the package at a new /tmp/.mount_* each run."""
     h = hashlib.sha256(base.encode())
     for f in flags:
-        h.update(f.replace(str(ROOT), "<src>").replace(str(gen), "<gen>").encode() + b"\0")
-        if f.startswith("-fprofile-instr-use="):
+        if f.startswith("-fprofile-instr-use="):  # its content, not where this setup unpacked it
             h.update(file_digest(Path(f.partition("=")[2])))
+            continue
+        h.update(f.replace(str(ROOT), "<src>").replace(str(gen), "<gen>").encode() + b"\0")
     h.update(src.read_bytes())
     return h.hexdigest()
 

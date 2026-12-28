@@ -162,7 +162,7 @@ def test_the_shipped_profile_is_used_where_it_was_measured(tmp_path: Path, monke
     monkeypatch.delenv("MKW_PGO", raising=False)
     monkeypatch.setattr(gamecode.build, "ROOT", tmp_path)
     monkeypatch.setattr(gamecode.build, "ARCH", "x86_64")
-    profile = tmp_path / "tools/pgo/mkw-100.profdata"
+    profile = tmp_path / "tools/pgo/mkw-100.profdata.zst"
     profile.parent.mkdir(parents=True)
     profile.write_bytes(b"x")
     version = types.SimpleNamespace(number=100)
@@ -192,3 +192,20 @@ def test_an_object_depends_on_its_profile(tmp_path: Path) -> None:
         p.write_bytes(data)
         keys.append(gamecode.object_key("", src, gamecode.build.profile_use(p), tmp_path / "gen"))
     assert keys[0] != keys[1]
+    # the same profile unpacked elsewhere (the game folder moved, or another disk) keeps the objects
+    moved = tmp_path / "elsewhere/a.profdata"
+    moved.parent.mkdir()
+    moved.write_bytes(b"1")
+    assert gamecode.object_key("", src, gamecode.build.profile_use(moved), tmp_path / "gen") == keys[0]
+
+
+def test_a_packed_profile_is_unpacked_once(tmp_path: Path) -> None:
+    from compression import zstd
+
+    packed, plain = tmp_path / "mkw-100.profdata.zst", tmp_path / "mkw-100.profdata"
+    packed.write_bytes(zstd.compress(b"counts" * 100))
+    plain.write_bytes(b"counts" * 100)
+    out = gamecode.build.unpack_profile(packed, tmp_path / "work/pgo")
+    assert out.read_bytes() == b"counts" * 100 and out.suffix == ".profdata"
+    before = out.stat().st_mtime_ns
+    assert gamecode.build.unpack_profile(plain, tmp_path / "work/pgo") == out and out.stat().st_mtime_ns == before

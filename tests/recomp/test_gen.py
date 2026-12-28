@@ -5,6 +5,7 @@
   of a switch that lost three of its four cases).
 - setjmp_owners: the functions that call setjmp through the PLT stub of an imported one, or an exported one directly,
   get a host setjmp point so a guest longjmp comes back into them (discussion 193).
+- Emitter.function: a loop whose only calls are to game functions keeps its compiler barrier.
 - write_if_changed: an unchanged file keeps its mtime; text with a NUL byte is refused before any write; a temporary
   file that reads back differently is written again, and three times fails without leaving it (#434).
 - _emit_chunk: a chunk whose text had a NUL byte is built once more from scratch; twice, it is an error.
@@ -142,6 +143,21 @@ def test_three_bad_writes_fail_and_leave_no_temporary(tmp_path: Path, monkeypatc
     with pytest.raises(OSError, match="written three times"):
         gen.write_if_changed(tmp_path / "c.c", "int x;\n")
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(("callee", "barrier"), [(0x10040, True), (0x20000, False)])
+def test_a_loop_whose_only_call_is_a_game_function_keeps_its_barrier(callee: int, barrier: bool) -> None:
+    # L: bl callee; ldr w0, [x1]; cbnz w0, L; ret. clang may inline a game function (-O2 and a profile, #1412) and then
+    # hoist the load another thread changes; a call through rt_dispatch it cannot see into
+    from lifter import Lifter
+
+    words = [bl(0, (callee - 0x10000) // 4), 0xB9400020, 0x35000000 | (-2 & 0x7FFFF) << 5, RET]
+    mod = module(words)
+    lift = Lifter(mod.base).lift
+    mod.lift = lambda a: lift(int(words[(a - mod.lo) // 4]), a)
+    text = gen.Emitter(mod, {0x10000, 0x10040}).function(0x10000, 0x10010)
+    text = text if isinstance(text, str) else "\n".join(map(str, text))
+    assert ("goto L_10000" in text) and ('"" ::: "memory"' in text) == barrier
 
 
 @pytest.mark.parametrize(("nuls", "error"), [(1, False), (2, True)])
