@@ -795,6 +795,13 @@ def test_package_has_the_launchers_tools() -> None:
         path = f"tools/{rel}"
         assert any(path == s or path.startswith(s.rstrip("/") + "/") for s in sources), f"{path} not in dist.py SOURCES"
         assert (ROOT / path).is_file(), path
+    # and the data the setup reads under tools/ (#1412, 28/12/2026: a trained profile in tools/pgo, which no package
+    # carried; the setup only compiled without it, and every check was green)
+    for py in (ROOT / "tools/prepare").glob("*.py"):
+        for path in re.findall(r'ROOT / f?"(tools/[^"{]+)', py.read_text(encoding="utf-8")):
+            path = path.rstrip("/")
+            assert any(s == path or path.startswith(s.rstrip("/") + "/") or s.startswith(path + "/")
+                       for s in sources), f"{path} ({py.name}) not in dist.py SOURCES"  # fmt: skip
 
 
 def test_lastrun_reads_how_the_last_game_ended() -> None:
