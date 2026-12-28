@@ -782,15 +782,15 @@ static int rest_next(int views, int upscaled) {   // the replay, at each present
 
 static int engine_now(void) { return T.rest ? VK_TMP_OFF : T.engine; }   // of the draw being recorded
 
-// Where the upscaler begins in a submission: the draw of the SMAA blend, known by its program (seen at every upscale
-// recorded in order). What comes before it, the scene, only takes the frame's jitter and leaves the camera, so it may go
+// Where the upscaler begins in a submission: the draw of the SMAA blend, known by its program (noted at every upscale
+// recorded in order, and looked up by its key when the walk meets a program for the first time). What comes before it, the scene, only takes the frame's jitter and leaves the camera, so it may go
 // in chunks; from the blend on the replay thread records in order (vk_exec_par.c plan, vk_exec_par_tail). A frame goes
 // this way when the one before had its upscale: the blend's program and the scene's depth are known then.
 // MKW_TEMPORAL_PAR=0 keeps the whole frame in order ("ab": in the A blocks).
 #define BLENDS 8
 static uint64_t blend_ser[BLENDS];
 static unsigned blend_n;
-static uint64_t blend_lost;   // blends found inside a chunk (a program not seen before): that frame has no upscale
+static uint64_t blend_lost;   // blends found inside a chunk (the walk did not know them): that frame has no upscale
 
 static void blend_note(uint64_t serial) {
     plat_mutex_lock(&tlock);
@@ -800,10 +800,27 @@ static void blend_note(uint64_t serial) {
     plat_mutex_unlock(&tlock);
 }
 
-int vk_tmp_blend_prog(uint64_t serial) {
-    for (int i = 0; serial && i < BLENDS; i++)
+// The walk's, on the replay thread. The game may make the blend's program again between two frames with an upscale: its
+// new serial was only known once drawn, inside a chunk, and that frame lost its upscale. So a program not met before
+// is asked for its key, once: the lookup hashes its code, too slow for every draw.
+#define NOT_BLENDS 4096   // serials count up from 1: programs alive together rarely share an entry
+int vk_tmp_blend_prog(const prog_t *p) {
+    static uint64_t not_blend[NOT_BLENDS];
+    uint64_t serial = p->serial;
+    if (!serial) return 0;
+    for (int i = 0; i < BLENDS; i++)
         if (__atomic_load_n(&blend_ser[i], __ATOMIC_RELAXED) == serial) return 1;
-    return 0;
+    uint64_t *seen = &not_blend[serial % NOT_BLENDS];
+    if (*seen == serial) return 0;
+    const uint8_t *ctl, *code;
+    uint32_t len;
+    GfxShaderAnswers a = {0};   // the generic shader: smaa_pass looks at its key
+    if (!find_stage(p, NVN_STAGE_FS, &ctl, &code, &len) || smaa_pass(gfx_shader_get(ctl, code, &a)) != 3) {
+        *seen = serial;
+        return 0;
+    }
+    blend_note(serial);
+    return 1;
 }
 
 void vk_tmp_chunk(int on) { in_chunk = on; }

@@ -860,7 +860,7 @@ static int plan(const VkExec *ex0, const uint64_t *handles, int n, int C) {
             break;
         // ---- Draws and dispatches
         case OP_DRAW: case OP_DRAW_IDX: case OP_DRAW_IDX_IND: case OP_DISPATCH: case OP_DISPATCH_IND: case OP_DRAW_MESH: {
-            if (upscales && !stay && w->prog && op != OP_DISPATCH && op != OP_DISPATCH_IND && vk_tmp_blend_prog(w->prog->serial)) {
+            if (upscales && !stay && w->prog && op != OP_DISPATCH && op != OP_DISPATCH_IND && vk_tmp_blend_prog(w->prog)) {
                 if (head) stay = 1;
                 else {
                     P.plan_ops = ops, P.plan_draws = draws, P.tail = 1, P.tail_pos = at;

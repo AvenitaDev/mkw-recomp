@@ -1,4 +1,4 @@
-"""The temporal upscaler with the scene in chunks (runtime/gfx/vk/exec/vk_temporal.c vk_tmp_in_order, blend_note, cam_key, capture_camera), cut from the real source: a submission may go in chunks only once an upscale showed the SMAA blend's program and before the blend of its own frame, and the frame's camera is the first pass's of the largest size in whatever order the chunks record them.
+"""The temporal upscaler with the scene in chunks (runtime/gfx/vk/exec/vk_temporal.c vk_tmp_in_order, blend_note, cam_key, capture_camera), cut from the real source: a submission may go in chunks only once an upscale showed the SMAA blend's program (one made again later is known by its key when the walk meets it) and before the blend of its own frame, and the frame's camera is the first pass's of the largest size in whatever order the chunks record them.
 
 Usage: uv run pytest tests/runtime/gfx/vk/exec/test_vk_temporal_par.py
 """
@@ -53,6 +53,22 @@ static uint64_t vk_exec_op_pos(void) { return op_pos; }
 static const uint8_t *vk_usnap_peek(uint64_t a, uint64_t n, uint64_t al) { (void)a, (void)n, (void)al; return NULL; }
 static void vk_st_rows(const uint8_t *b, size_t n, uint8_t *out) { memcpy(out, b, n); }
 
+// A program: its serial and whether its fragment shader is the SMAA blend's (-1: it has none)
+typedef struct { uint64_t serial; int blend; } prog_t;
+typedef struct { int blend; } GfxShader;
+typedef struct { int x; } GfxShaderAnswers;
+#define NVN_STAGE_FS 1
+static int lookups;
+static int find_stage(const prog_t *p, int st, const uint8_t **ctl, const uint8_t **code, uint32_t *len) {
+    (void)st, *ctl = *code = (const uint8_t *)&p->blend, *len = 4;
+    return p->blend >= 0;
+}
+static const GfxShader *gfx_shader_get(const uint8_t *ctl, const uint8_t *code, const GfxShaderAnswers *a) {
+    (void)code, (void)a, lookups++;
+    return (const GfxShader *)ctl;
+}
+static int smaa_pass(const GfxShader *fs) { return fs->blend ? 3 : 0; }
+
 #include "order.inc"
 #include "camera.inc"
 
@@ -69,10 +85,21 @@ static void camera(const char *what) {
     T.cam_ok = 0, T.cam_key = 0;
 }
 
+static int is_blend(uint64_t serial, int blend) {
+    prog_t p = {serial, blend};
+    return vk_tmp_blend_prog(&p);
+}
+
 int main(void) {
     printf("no blend seen: %d\n", vk_tmp_in_order());
     blend_note(77), blend_note(77);
-    printf("known: %d %d %d\n", vk_tmp_blend_prog(77), vk_tmp_blend_prog(78), vk_tmp_blend_prog(0));
+    printf("known: %d %d %d\n", is_blend(77, 0), is_blend(78, 0), is_blend(0, 1));
+    lookups = 0;
+    int first = is_blend(79, 1), again = is_blend(79, 1);
+    printf("made again: %d, then %d with %d lookup\n", first, again, lookups);
+    lookups = 0;
+    first = is_blend(78, 0), again = is_blend(80, -1);
+    printf("other programs: %d %d with %d lookups\n", first, again, lookups);
     printf("no upscale in the last frame: %d\n", vk_tmp_in_order());
     T.jdepth = &T;
     printf("the scene: %d\n", vk_tmp_in_order());
@@ -85,7 +112,7 @@ int main(void) {
     T.right = 0, T.jdepth = NULL, T.rest = 1;
     printf("at rest: %d\n", vk_tmp_in_order());
     for (int i = 0; i < 8; i++) blend_note(100 + (uint64_t)i);
-    printf("eight programs later: %d %d\n", vk_tmp_blend_prog(77), vk_tmp_blend_prog(107));
+    printf("eight programs later: %d %d\n", is_blend(77, 0), is_blend(107, 0));
 
     for (int i = 0; i < 8; i++) blocks[i][0] = (float)i;
     frame_fence = 10;
@@ -109,6 +136,8 @@ def test_only_the_scene_goes_in_chunks_and_its_camera_does_not_depend_on_their_o
     assert r.stdout.splitlines() == [
         "no blend seen: 1",
         "known: 1 0 0",
+        "made again: 1, then 1 with 1 lookup",
+        "other programs: 0 0 with 0 lookups",
         "no upscale in the last frame: 1",
         "the scene: 0",
         "after the blend: 1",
