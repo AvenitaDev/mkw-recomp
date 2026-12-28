@@ -5,6 +5,7 @@ Why apart: prepare.py holds the order of the steps and their keys; this step is 
 earlier objects. Not run on its own.
 """
 
+import functools
 import hashlib
 import os
 import re
@@ -79,6 +80,26 @@ def cpu_level() -> str:
     return level
 
 
+def game_profile(exefs: Path, target: str) -> Path | None:
+    """The trained profile the game code of this dump is compiled with (tools/pgo/, build.py --pgo): hot paths
+    laid out straight and the hot code in one place. The lifted code's cost is the instruction cache: MKW 1.0.0 runs
+    45 000 of 236 688 functions, spread over 200 MB. Two-player race, Ryzen 5 5600X, 27/12/2026: 29 % fewer L1
+    instruction cache misses and 7 % less time of the game threads. Linux on x86-64 only, where it was measured;
+    MKW_PGO=0 leaves it out, 1 takes it on the other targets too."""
+    want = os.environ.get("MKW_PGO", "")
+    if want == "0" or (want != "1" and (target != "linux" or build.ARCH != "x86_64")):
+        return None
+    try:
+        return build.shipped_profile(build.detect_version(exefs).number)
+    except (FileNotFoundError, ValueError):
+        return None
+
+
+@functools.cache
+def file_digest(p: Path) -> bytes:
+    return hashlib.sha256(p.read_bytes()).digest()
+
+
 def compile_game(
     game: Path, exefs: Path, work: Path, cc: list[str], target: str, jobs: int, dest: Path | None = None
 ) -> None:
@@ -92,6 +113,11 @@ def compile_game(
     v2 = cpu_level() == "v2"
     if v2:
         flags = [f.replace("-march=x86-64-v3", "-march=x86-64-v2") for f in flags]
+    profile = game_profile(exefs, target)
+    if profile:
+        unpacked = build.unpack_profile(profile, work / "pgo")
+        flags = [f for f in flags if f not in build.LIGHT_FLAGS] + build.profile_use(unpacked)
+    level = "-O2" if profile else "-O1"
     if Path(cc[0]).stem == "zig":
         # zig cc turns -O1 into -O2 with both vectorizers, keeps frame pointers, adds debug info and UBSan, and spells
         # the CPU its own way: 182 126 instructions on a chunk clang -O1 makes in 150 969. With these, 150 745 (the
@@ -102,8 +128,8 @@ def compile_game(
                  .replace("-march=armv8.2-a+fp16+rcpc+dotprod+crc",
                           "-mcpu=generic+v8_2a+fullfp16+rcpc+dotprod+crc+reserve_x18")
                  for f in flags if f != "-ffixed-x18"]  # fmt: skip
-        flags += ["-Xclang", "-O1", "-fno-vectorize", "-fno-slp-vectorize", "-fomit-frame-pointer", "-g0",
-                  "-fno-sanitize=all"]  # fmt: skip
+        flags += ["-Xclang", level, "-fomit-frame-pointer", "-g0", "-fno-sanitize=all"]
+        flags += [] if profile else ["-fno-vectorize", "-fno-slp-vectorize"]
     srcs = sorted(p for mod in build.gen_modules(gen) for p in (gen / mod).glob("*.c"))
     obj.mkdir(parents=True, exist_ok=True)
     (obj / "modules.c").write_text(build.module_glue(gen, exefs, True))
@@ -119,7 +145,7 @@ def compile_game(
     cc1 = fastcc.setup(cc, package_dir(game), obj, [jobs_c[0][2], jobs_c[-1][2]])
     jobs_c.sort(key=lambda j: -j[0].stat().st_size)  # the largest first: no 10 MB main_table.c alone at the end
     total, done = len(jobs_c) + 1, 0  # the link is the last unit: a progress bar full before it hid it (issue #2)
-    extra = [] if windows else ["-Wl,-z,noexecstack"]
+    extra = [] if windows else ["-Wl,-z,noexecstack", *(build.hot_first(obj) if profile else [])]
     # The chunks see runtime/cpu and only the generated headers they name: a new patch set changes the generated
     # patches.h, which no chunk includes, and recompiled all 359 of them (PR 450 on 16/11/2026, 9 min on the 6-thread
     # Windows PC). modules.c sees every folder and keeps the whole list.
@@ -270,6 +296,9 @@ def object_key(base: str, src: Path, flags: list[str], gen: Path) -> str:
     11/11/2026). Paths leave the key: the AppImage mounts the package at a new /tmp/.mount_* each run."""
     h = hashlib.sha256(base.encode())
     for f in flags:
+        if f.startswith("-fprofile-instr-use="):  # its content, not where this setup unpacked it
+            h.update(file_digest(Path(f.partition("=")[2])))
+            continue
         h.update(f.replace(str(ROOT), "<src>").replace(str(gen), "<gen>").encode() + b"\0")
     h.update(src.read_bytes())
     return h.hexdigest()

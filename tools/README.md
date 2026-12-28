@@ -18,6 +18,7 @@ default, or `MKW_GAME=<dir>`, with `exefs/` and `romfs/` inside) and write to `b
 | [romfs/](romfs/README.md) | RomFS overlays: the game's internal resolutions |
 | [prepare/](prepare/README.md) | Builds the game on the player's machine from their copy (started by the start screen) |
 | [mod/](mod/README.md) | Mod import for the start screen's Mods page (started by it the same way) |
+| [pgo/](pgo/README.md) | Trained profiles the release's runtime and the player's setup compile with |
 | [plugin/](plugin/README.md) | The native plugin API's test and its example plugin |
 | [run/](run/README.md) | Game runs (live with a control channel, to the race, under perf) and diagnostics: stacks, memory |
 | [runner/](runner/README.md) | The run layer behind `run/`'s scripts, in Python with tests: `NAME.json`, per-frame rows, the A/B verdict with its interval |
