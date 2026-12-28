@@ -169,7 +169,12 @@ static int zc_on(const VkCtx *c) {
     return on;
 }
 
-int vk_mem_zero_copy(void) { return zc_on(vk_ctx()) && !__atomic_load_n(&dead, __ATOMIC_RELAXED); }
+// Whether the GPU may read the game's own pages: also after the last arena was refused, while pools of the earlier ones
+// are in use. The snapshot (vk_usnap.c copy_max) stopped copying the storage and vertex buffers the game rewrites at
+// the refusal, although the GPU went on reading those pools in place.
+int vk_mem_zero_copy(void) {
+    return zc_on(vk_ctx()) && (!__atomic_load_n(&dead, __ATOMIC_RELAXED) || __atomic_load_n(&live_n, __ATOMIC_RELAXED) > 0);
+}
 
 // pool_lock held exclusively (lazy_back).
 int zc_pool(VkCtx *c, PoolRec *r, uint64_t addr, uint64_t size) {
