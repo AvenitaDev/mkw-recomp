@@ -301,7 +301,14 @@ def pgo_flags(pgo: str, target: "Target", dist: bool) -> tuple[list[str], list[s
     GEN_FLAGS[0] = "-O2"
     GEN_FLAGS.extend([f"-fprofile-instr-use={dst.as_posix()}", "-Wno-profile-instr-unprofiled",
                       "-Wno-profile-instr-out-of-date", "-Wno-backend-plugin"])  # fmt: skip
-    return [], []
+    if dist or target is WINDOWS:
+        return [], []
+    # One executable: clang gives the hot game functions sections of their own (.text.hot.) and lld sorts by the
+    # profile's calls, so game code ends up on both sides of the runtime, and kernel_preempt.c's ap_init turns
+    # preemption and priority inheritance off («the lifted code range holds host code»). Every run with a profile had
+    # them off until 28/12/2026, and so did #1293's. As totk-pc-recomp does (MIT, tools/build_game.py): one .text.
+    GEN_FLAGS.extend(["-mllvm", "-profile-guided-section-prefix=false"])
+    return ["-Wl,--call-graph-profile-sort=none"], []
 
 
 def module_glue(gen: Path, exefs: Path, library: bool) -> str:

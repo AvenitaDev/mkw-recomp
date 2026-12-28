@@ -1,0 +1,59 @@
+"""--pgo FILE (tools/build/build.py pgo_flags): in one executable the game code stays in one piece, apart from the runtime.
+Otherwise clang's .text.hot. sections and lld's call graph sort put game functions on both sides of the runtime, and
+kernel_preempt.c turns preemption and priority inheritance off (every profiled run until 28/12/2026).
+
+Usage: uv run pytest tests/tools/build/test_build_pgo.py
+"""
+
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "tools/build"))
+import build  # noqa: E402
+
+TOOLS = [shutil.which(t) for t in ("clang", "ld.lld", "llvm-profdata", "readelf")]
+GAME = "void h(void); int g; void f_1(void) { g++; }\nvoid f_2(void) { for (int i = 0; i < 9; i++) f_1(); h(); }\n"
+
+
+def flags(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dist: bool) -> tuple[list[str], list[str]]:
+    monkeypatch.setattr(build, "ROOT", tmp_path)
+    monkeypatch.setattr(build, "GEN_FLAGS", ["-O1"])
+    profile = tmp_path / "p.profdata"
+    if not profile.exists():
+        profile.write_bytes(b"x")
+    ld, _ = build.pgo_flags(str(profile), build.LINUX, dist)
+    return build.GEN_FLAGS, ld
+
+
+def test_one_executable_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    gen, ld = flags(tmp_path, monkeypatch, dist=False)
+    assert "-profile-guided-section-prefix=false" in gen and ld == ["-Wl,--call-graph-profile-sort=none"]
+    gen, ld = flags(tmp_path, monkeypatch, dist=True)  # the game code in a library of its own: nothing to keep apart
+    assert "-profile-guided-section-prefix=false" not in gen and ld == []
+
+
+@pytest.mark.skipif(not all(TOOLS) or sys.platform != "linux", reason="needs clang, lld and llvm-profdata")
+def test_a_hot_function_stays_in_text(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A real profile, compiled with and without the flags: only without them does the hot function leave .text."""
+    def run(*cmd: str) -> str:
+        return subprocess.run(cmd, cwd=tmp_path, check=True, capture_output=True, text=True).stdout
+
+    (tmp_path / "game.c").write_text(GAME)
+    ir = run("clang", "-O1", "-fprofile-instr-generate", "-S", "-emit-llvm", "-o", "-", "game.c")
+    data = dict(re.findall(r"@__profd_(f_\d) = .*?\{ i64 -?\d+, i64 (-?\d+),", ir))
+    text = "".join(f"{name}\n{int(h) % 2**64}\n{n}\n" + "9000000\n" * n + "\n"
+                   for name, h, n in (("f_1", data["f_1"], 1), ("f_2", data["f_2"], 2)))
+    (tmp_path / "p.txt").write_text(text)
+    run("llvm-profdata", "merge", "-o", "p.profdata", "p.txt")
+    gen, _ = flags(tmp_path, monkeypatch, dist=False)
+    cut = gen.index("-profile-guided-section-prefix=false") - 1
+    for name, use in (("with", gen), ("without", gen[:cut] + gen[cut + 2:])):
+        run("clang", *use, "-c", "-o", f"{name}.o", "game.c")
+    assert ".text.hot." in run("readelf", "-SW", "without.o"), "the case no longer shows the fault"
+    assert ".text.hot." not in run("readelf", "-SW", "with.o")
