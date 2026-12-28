@@ -720,6 +720,8 @@ loaded:
     return 2;
 }
 
+void vk_exec_queues_set(const VkExecQueues *t) { QS = *t; }
+
 static void queue_switch(VkExec *ex, uint64_t id) {
     if (id == QS.cur) return;
     queue_switch_log(id);
@@ -987,7 +989,7 @@ int vk_exec_record(VkCommandBuffer cb, const uint64_t *handles, int n, uint64_t 
     if (spec) spec_skipped++, vk_exec_frame.draws_seen += spec_draws[n];
     int diag = (op_timing > 0 && !par_draw_times()) || pt_on > 0;   // (kept serial)
     int par = n && !spec ? vk_exec_par(ex, handles, n, diag) : spec ? 2 : 0;   // 2: MKW_SPEC_CEIL, not walked
-    if (par == 1) part_start = ex->recorded;   // chunks submitted
+    if (par == 1) part_start = ex->recorded, vk_exec_par_tail(ex);   // chunks submitted
     else if (!par)
         for (int i = 0; i < n; i++) walk(ex, nvn_op_first(handles[i]), 0);
     b0 = op_timing > 0 ? plat_cycles() : 0;

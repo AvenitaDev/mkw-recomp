@@ -101,6 +101,8 @@ static struct {
     VkExec *exbuf[MAX_CHUNKS], *exbuf0[MAX_CHUNKS];
     uint64_t plan_ops;
     int nch, plan_draws;
+    int tail;                 // the walk stopped at the temporal upscaler's first draw: the rest is recorded in order
+    Pos tail_pos;
     const void **upd;
     int nupd, cupd;
     VkCondPlanned *cond;  // the conditions' decisions, in op order (vk_exec_cond_plan)
@@ -130,6 +132,7 @@ static struct {
     ThreadCbs tcb[MAX_THREADS + 1];   // 0: the replay thread
     // since the last perf line
     uint64_t t_job, first_ns;   // when the chunks were handed out; summed: until the first send (the GPU starts there)
+    uint64_t n_tail, n_tdraws;   // submissions with a tail in order, and its draws
     uint64_t n_par, n_serial[WHY_N], n_chunks, n_draws, walk_ns, rec_ns, max_rec_ns, drops_early, w_subs, w_frames0, n_cond, n_again;
     uint64_t n_inpass;    // chunks cut inside a pass (at twice their draws without a target change)
     uint64_t n_qcut;      // chunks cut at a queue switch
@@ -679,7 +682,7 @@ static int plan(const VkExec *ex0, const uint64_t *handles, int n, int C) {
     P.plan_drop_now = RT_KNOB_ON(P.plan_drop) && !P.head_now;
     uint64_t pd_ser = 0, pd_bits[NVN_BIND_STAGES] = {0};
     int pd_any = 0;
-    P.plan_ops = 0;
+    P.plan_ops = 0, P.tail = 0;
     if (!P.ew_now) vk_exec_early_begin(ex0->fence);   // MKW_EARLY_PART: what the submission writes, by position
     P.ndimg = P.dimg_over = 0, P.wdimg = P.dc_img = VK_NULL_HANDLE, P.wdlayers = P.dc_left = 0;
     P.wq.n = 0, P.wq.cur = 0;   // as the serial replay's, per submission (vk_exec_record)
@@ -695,6 +698,7 @@ static int plan(const VkExec *ex0, const uint64_t *handles, int n, int C) {
     int trusted = pipe && !head, eyes = vk_st_planned();
     int inpass_mult = RT_KNOB_ON(P.inpass_one) ? 1 : 2;
     uint64_t ops = 0;
+    int upscales = vk_tmp_upscales(), stay = 0;   // stay: the upscaler began in the serial head, which goes on to the end
     while (trusted ? settle_trusted(&p, handles, n) : settle_fast(&p, handles, n)) {
         const op_hdr *h = p.h;
         uint32_t op = h->op;
@@ -702,7 +706,7 @@ static int plan(const VkExec *ex0, const uint64_t *handles, int n, int C) {
         Pos at = p;   // the op itself: a cut before it starts the next chunk there
         p.h = nvn_op_next(h);
         if (__builtin_expect(!ew, 0)) vk_exec_early_op(h, ops + 1);   // its replay position (vk_exec_op_pos)
-        if (__builtin_expect(head && head_stop(h, a), 0)) {
+        if (__builtin_expect(head && !stay && head_stop(h, a), 0)) {
             P.plan_ops = ops;
             if (!head_end(&at, w, draws)) return 0;
             in_chunk = 0, head = 0, trusted = pipe;
@@ -856,6 +860,15 @@ static int plan(const VkExec *ex0, const uint64_t *handles, int n, int C) {
             break;
         // ---- Draws and dispatches
         case OP_DRAW: case OP_DRAW_IDX: case OP_DRAW_IDX_IND: case OP_DISPATCH: case OP_DISPATCH_IND: case OP_DRAW_MESH: {
+            if (upscales && !stay && w->prog && op != OP_DISPATCH && op != OP_DISPATCH_IND && vk_tmp_blend_prog(w->prog)) {
+                if (head) stay = 1;
+                else {
+                    P.plan_ops = ops, P.plan_draws = draws, P.tail = 1, P.tail_pos = at;
+                    for (uint64_t k = ops + 2; !ew && settle_fast(&p, handles, n); k++)   // MKW_EARLY_PART: the rest's writes
+                        h = p.h, p.h = nvn_op_next(h), vk_exec_early_op(h, k);
+                    return 1;
+                }
+            }
             draws++, P.wdraws = draws;
             if (eyes) vk_st_note(w, op, a);
             if (P.plan_drop_now && w->prog && (op == OP_DISPATCH || op == OP_DISPATCH_IND || !w->render_disabled)) {
@@ -905,7 +918,7 @@ static int plan(const VkExec *ex0, const uint64_t *handles, int n, int C) {
                 VkImage dimg = di ? di->image : VK_NULL_HANDLE;
                 int fits = P.nch + P.qleft < MAX_CHUNKS && (P.depth_off || ((!dimg || dimg != P.wdimg) && !P.dc_img));
                 if (head) {
-                    if (fits && draws >= P.head_draws) {
+                    if (fits && !stay && draws >= P.head_draws) {
                         P.plan_ops = ops;
                         if (!head_end(&at, w, draws)) return 0;
                         in_chunk = 0, head = 0, trusted = pipe;
@@ -1077,12 +1090,14 @@ static void chunk_record(int k, int t, int again) {
     vk_exec_xfer_again(again);
     vk_exec_chunk_begin(ex, P.dimg, c->dimg0);
     vk_exec_op_pos_set(c->op0);
+    vk_tmp_chunk(1);
     vk_exec_draw_upd_seed(ex, P.upd, c->upd0);
     // (a chunk handed out before the walk ended has the next one: the walk goes on adding to nch, ncond and dimg)
     int last = k == __atomic_load_n(&P.nch, __ATOMIC_ACQUIRE) - 1;
     vk_exec_cond_use(P.cond + c->cond0, (last ? P.ncond : P.ch[k + 1].cond0) - c->cond0);
     uint64_t d0 = vk_usnap_thread_drops();
-    uint64_t ops = last ? UINT64_MAX : P.ch[k + 1].op0 - c->op0;   // up to the next chunk's first op
+    // up to the next chunk's first op, or to the tail's
+    uint64_t ops = !last ? P.ch[k + 1].op0 - c->op0 : P.tail ? P.plan_ops - c->op0 : UINT64_MAX;
     Pos p = c->pos;
     int seg = vk_exec_seg_mode(), seg_wait = 0;   // MKW_SEG: ops left of a stretch found not to be a segment
     const op_hdr *seg_next = NULL;                // MKW_SEG: where the last segment ended: the next one may begin there
@@ -1115,6 +1130,7 @@ static void chunk_record(int k, int t, int again) {
         if (h->op != OP_QUEUE) vk_exec_op(ex, h);   // the walk made the switch (plan): it ends this chunk
     }
     vk_exec_chunk_end(ex);
+    vk_tmp_chunk(0);
     // Ended here, on the thread whose pool it comes from: the replay thread that submits it must not touch it, as this
     // thread may then be recording its next chunk from the same pool (vk_sync_split_with).
     vkEndCommandBuffer(c->cb);
@@ -1409,8 +1425,10 @@ static int par_run(VkExec *ex, const uint64_t *handles, int n, int diag) {
     if (vk_exec_oq_busy()) return P.n_serial[WHY_BUSY]++, 0;
     // DLSS / FSR 3.1 (vk_temporal.c): the upscaler's hooks keep state from one draw to the next of the frame (the
     // jitter of the scene's draws, the SMAA blend's output for the upscale dispatch, the picture before the HUD for the
-    // last pass), which chunks recorded out of order on other threads would mix up: serial while it is on.
-    if (vk_tmp_in_order()) return P.n_serial[WHY_TEMPORAL]++, 0;
+    // last pass), which chunks recorded out of order on other threads would mix up. The scene before its first draw may
+    // go in chunks (plan stops there, vk_exec_par_tail); the submissions after it in the frame, 3D and frames that are
+    // not known to have an upscale stay serial. In a 2-player race it rests.
+    if (vk_tmp_in_order() || (vk_tmp_upscales() && vk_st_planned())) return P.n_serial[WHY_TEMPORAL]++, 0;
     uint64_t t0 = kern_now_ns();
     P.cost_now = 0, P.cost_run = 0;   // MKW_REPLAY_PAR_COST: set by cost_begin once a prescan knows the draws
     P.ew_now = RT_KNOB_ON(P.ew) && vk_exec_early_wanted();
@@ -1490,6 +1508,22 @@ static int par_run(VkExec *ex, const uint64_t *handles, int n, int diag) {
     return 1;
 }
 
+// After a submission in chunks: what the walk left from the temporal upscaler's first draw on (plan), recorded in order
+// on the replay thread with every chunk before it recorded and sent.
+void vk_exec_par_tail(VkExec *ex) {
+    if (!P.tail) return;
+    P.tail = 0, P.n_tail++;
+    vk_exec_queues_set(&P.wq);
+    vk_exec_op_pos_set(P.plan_ops);
+    vk_exec_draw_upd_seed(ex, P.upd, P.nupd);
+    Pos p = P.tail_pos;
+    while (vk_exec_settle(&p, P.handles, P.n)) {
+        const op_hdr *h = p.h;
+        p.h = nvn_op_next(h);
+        if (vk_exec_op(ex, h)) vk_exec_drew(ex), P.n_tdraws++;
+    }
+}
+
 int vk_exec_par(VkExec *ex, const uint64_t *handles, int n, int diag) {
     if (!P.subs++) setup();
     P.ew_now = P.scan_now = 0;
@@ -1538,6 +1572,10 @@ void vk_exec_par_log(void) {
                (double)__atomic_load_n(&P.work_ns, __ATOMIC_RELAXED) / 1e6 / (double)nf,
                (double)__atomic_load_n(&P.max_work_ns, __ATOMIC_RELAXED) / 1e6);
     __atomic_store_n(&P.work_ns, 0, __ATOMIC_RELAXED), __atomic_store_n(&P.max_work_ns, 0, __ATOMIC_RELAXED);
+    if (P.n_tail)
+        rt_log("perf: replay in chunks up to the temporal upscaler: %llu submissions, %.0f draws after it in order each (MKW_TEMPORAL_PAR)",
+               (unsigned long long)P.n_tail, (double)P.n_tdraws / (double)P.n_tail);
+    P.n_tail = P.n_tdraws = 0;
     if (P.mode && nf && (rt_trace & RT_TRACE_PERF)) {
         char b[1400];
         int o = 0;

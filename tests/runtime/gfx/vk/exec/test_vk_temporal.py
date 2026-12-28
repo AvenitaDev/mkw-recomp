@@ -530,8 +530,8 @@ def test_only_an_engine_with_a_history_per_view_upscales_split_views(tmp_path: P
 def test_a_split_view_the_engine_cannot_keep_goes_to_the_games_upscale() -> None:
     body = srccut.function(SOURCE, "int vk_tmp_dispatch(VkExec *ex, const GfxShader *cs, int groups_x) {")
     assert (
-        "if (split && !splits_views(T.engine))" in body
-        and "return 0;" in body.split("splits_views(T.engine))")[1][:600]
+        "if (split && !splits_views(engine_now()))" in body
+        and "return 0;" in body.split("splits_views(engine_now()))")[1][:600]
     )
 
 
