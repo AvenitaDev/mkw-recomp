@@ -40,12 +40,6 @@ static int wp_threads = -1, wp_ab;
 static _Thread_local int wp_inside;
 static volatile int64_t wp_jobs, wp_items, wp_ns;
 
-static inline void relax(void) {
-#if defined(__x86_64__) || defined(__i386__)
-    __builtin_ia32_pause();
-#endif
-}
-
 static void wp_drain(WpJob *j) {
     for (;;) {
         int i = __atomic_fetch_add(&j->next, 1, __ATOMIC_RELAXED);
@@ -64,7 +58,7 @@ static void wp_main(void *arg) {
             plat_mutex_unlock(&wp_lock);
             uint64_t t0 = plat_now_ns();
             int seen = 0;
-            while (!(seen = __atomic_load_n(&wp_job, __ATOMIC_RELAXED) != j) && plat_now_ns() - t0 < WP_SPIN_NS) relax();
+            while (!(seen = __atomic_load_n(&wp_job, __ATOMIC_RELAXED) != j) && plat_now_ns() - t0 < WP_SPIN_NS) plat_pause();
             plat_mutex_lock(&wp_lock);
             if (!seen && wp_job == j) plat_cond_wait(&wp_work, &wp_lock);
             continue;
