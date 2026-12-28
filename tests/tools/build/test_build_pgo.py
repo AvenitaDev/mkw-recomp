@@ -24,11 +24,12 @@ GAME = "void h(void); int g; void f_1(void) { g++; }\nvoid f_2(void) { for (int 
 def flags(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dist: bool) -> tuple[list[str], list[str]]:
     monkeypatch.setattr(build, "ROOT", tmp_path)
     monkeypatch.setattr(build, "GEN_FLAGS", ["-O1"])
+    monkeypatch.setattr(build, "PROFILE_USE", [])
     profile = tmp_path / "p.profdata"
     if not profile.exists():
         profile.write_bytes(b"x")
     ld, _ = build.pgo_flags(str(profile), build.LINUX, dist)
-    return build.GEN_FLAGS, ld
+    return build.GEN_FLAGS + build.PROFILE_USE, ld  # as ninja_file joins them; the runtime takes PROFILE_USE too
 
 
 def test_one_executable_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
