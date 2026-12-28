@@ -1,7 +1,8 @@
 """The window decisions of runtime/gfx/nvn/host/gfx_window_sdl.c, cut from the real source against a scripted SDL:
 
 - wsys_hdr_of: HDR as SDL reports it for the window; SDR on X11, unknown (the surface decides) inside gamescope
-  (bfa056a1) and anywhere with MKW_HDR_FORCE=1 (#788: a Wayland window SDL called SDR on a display in HDR).
+  (bfa056a1) and anywhere with MKW_HDR_FORCE=1 (#788: a Wayland window SDL called SDR on a display in HDR). On Wayland a
+  white SDL did not read is HDR10's 203 nits, not 80 (#1240).
 - steam_video_driver: started by Steam on a Wayland desktop, SDL's X11 driver (Steam can give it the controller) only
   when the picture is SDR: MKW_HDR off or no display in HDR (ae4170f6); native Wayland keeps HDR otherwise.
 - set_pixel_size: the window size setting is in pixels: divided by the window's pixel density, not the display's
@@ -115,6 +116,11 @@ int main(void) {
     float white, head;
     assert(wsys_hdr_of(&win, &white, &head) == 1 && white == 203 && head == 4.5f);
     assert(wsys_hdr_of(NULL, &white, &head) == -1);
+    win.white = 1, win.headroom = 10000 / 203.0f;        // SDL 3.4 on Wayland: no white, so HDR10's reference (#1240)
+    assert(wsys_hdr_of(&win, &white, &head) == 1 && white > 2.53f && white < 2.54f && head == 10000 / 203.0f);
+    driver = "windows";
+    assert(wsys_hdr_of(&win, &white, &head) == 1 && white == 1);   // Windows' slider at its lowest is 80 nits
+    driver = "wayland", win.white = 203, win.headroom = 4.5f;
     win.hdr = 0;
     assert(hdr(&win) == 0);                              // Wayland says SDR
     force = "1";

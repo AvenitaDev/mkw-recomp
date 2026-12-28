@@ -23,6 +23,7 @@
 #include "vk.h"
 
 enum { NITS_SCRGB_ONE = 80, WHITE_DEFAULT = 203, PEAK_DEFAULT = 1000 };   // scRGB 1.0; BT.2408 paper white
+enum { PQ_RANGE = 9990 };   // PQ ends at 10000 nits, less what the headroom's rounding takes
 
 static volatile int32_t g_on;              // the swapchain is HDR10
 static volatile uint32_t g_peak, g_white;  // nits, as told to the game
@@ -116,7 +117,8 @@ int gfx_hdr_pick(const VkSurfaceFormatKHR *fmts, uint32_t n, VkSurfaceFormatKHR 
     if (strcmp(g_cfg, "off") && sys != 0 && hdr10 && !vr) *out = *hdr10, found = 1;
     uint32_t w = white > 0 ? (uint32_t)(white * NITS_SCRGB_ONE + 0.5f) : WHITE_DEFAULT;
     uint32_t p = white > 0 && headroom > 1 ? (uint32_t)(white * headroom * NITS_SCRGB_ONE + 0.5f) : PEAK_DEFAULT;
-    if (p > 10000) p = 10000;
+    // All of PQ's range is the format's, not a display's peak: labwc describes its HDR output so (#1240)
+    if (p >= PQ_RANGE) p = PEAK_DEFAULT;
     if (p < w) p = w;
     g_white = w, g_peak = p;
     static int logged = -1;

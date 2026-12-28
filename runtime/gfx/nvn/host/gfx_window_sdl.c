@@ -587,6 +587,10 @@ int wsys_hdr_of(void *window, float *sdr_white, float *headroom) {
     if (!on && (gamescope || forced)) return -1;
     *sdr_white = SDL_GetFloatProperty(p, SDL_PROP_WINDOW_SDR_WHITE_LEVEL_FLOAT, 0.0f);
     *headroom = SDL_GetFloatProperty(p, SDL_PROP_WINDOW_HDR_HEADROOM_FLOAT, 0.0f);
+    // On Wayland SDL up to 3.4 reads only the headroom of the compositor's description and leaves the white at 1.0, which
+    // is not 80 nits: the headroom is over the reference white, 203 nits in HDR10. labwc's came out as peak 3941, paper
+    // white 80 (#1240, 27/12/2026). SDL's main branch gives the reference itself.
+    if (on && drv && !strcmp(drv, "wayland") && *sdr_white <= 1.0f) *sdr_white = 203 / 80.0f;
     return on;
 }
 

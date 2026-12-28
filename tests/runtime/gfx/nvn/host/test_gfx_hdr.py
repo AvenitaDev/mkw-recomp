@@ -56,7 +56,7 @@ PICK = r"""
 #include <string.h>
 enum { VK_COLOR_SPACE_SRGB_NONLINEAR_KHR = 0, VK_COLOR_SPACE_HDR10_ST2084_EXT = 9 };
 enum { VK_FORMAT_B8G8R8A8_UNORM = 44, VK_FORMAT_A2R10G10B10_UNORM_PACK32 = 58, VK_FORMAT_A2B10G10R10_UNORM_PACK32 = 64 };
-enum { NITS_SCRGB_ONE = 80, WHITE_DEFAULT = 203, PEAK_DEFAULT = 1000 };
+enum { NITS_SCRGB_ONE = 80, WHITE_DEFAULT = 203, PEAK_DEFAULT = 1000, PQ_RANGE = 9990 };
 typedef struct { int format, colorSpace; } VkSurfaceFormatKHR;
 typedef struct { int has_colorspace; } VkCtx;
 static VkCtx ctx = {1};
@@ -71,6 +71,7 @@ static int vr_on(void) { return getenv("TEST_VR") != NULL; }
 static int sys;
 static int wsys_hdr(float *white, float *headroom) {
     *white = sys < 0 ? 0 : sys ? 2.5f : 1, *headroom = sys < 0 ? 0 : sys ? 4 : 1;
+    if (getenv("TEST_LABWC")) *white = 203 / 80.0f, *headroom = 10000 / 203.0f;
     return sys;
 }
 static void rt_log(const char *f, ...) {
@@ -114,6 +115,12 @@ def pick(tmp_path_factory: pytest.TempPathFactory) -> Path:
 def test_the_swapchains_format(pick: Path, args: tuple[str, ...], says: str) -> None:
     r = srccut.run(pick, *args)
     assert r.stdout.splitlines()[-1] == says, r.stderr
+
+
+def test_pqs_whole_range_is_no_displays_peak(pick: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TEST_LABWC", "1")
+    r = srccut.run(pick, "auto", "1", "64")
+    assert r.stdout.splitlines()[-1] == "1 format 64 white 203 peak 1000", r.stderr  # #1240
 
 
 def test_sdr_says_what_sdl_read_and_what_the_surface_has(pick: Path) -> None:
