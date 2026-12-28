@@ -33,6 +33,10 @@ LINES = (
     (re.compile(r"seq: no .*seq_nodes.*watch off"), needs_nodes, "no node table: the run cannot know its screen"),
     (re.compile(r"vk: frame generation: no memory for its .* images; off"), lambda env: on(env, "MKW_FRAMEGEN"),
      "frame generation has no memory and makes no frames: a lower MKW_RESOLUTION"),
+    # 26/11/2026, sim2-pgo and pr722-use2: the profiled build's runs had it off and the plain build's on, and the
+    # comparison («the profile does not change the frame») stood for a month (28/12/2026, #1412)
+    (re.compile(r"kernel: asynchronous preemption off: the lifted code range"), lambda env: True,
+     "threads are scheduled without preemption nor priority inheritance: this binary mixes game and runtime code"),
 )
 ANY = "|".join(rx.pattern for rx, _, _ in LINES)
 

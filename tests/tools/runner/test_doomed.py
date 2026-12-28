@@ -21,6 +21,9 @@ import doomed
 import run as runpy
 from paths import Run
 
+NO_PREEMPTION = ("[host] kernel: asynchronous preemption off: the lifted code range 0x14b7440-0xcf15d50 holds host code")
+ASKED_OFF = ("[host] kernel: asynchronous preemption of virtual cores off, priority inheritance and preemption disable off "
+             "(MKW_ASYNC_PREEMPT=0 turns all off); lifted code exe+0-exe+0")
 RACE = {"MKW_SEQ_UNTIL": "IsSequenceFlag", "MKW_FRAMEGEN": "auto"}
 NO_NODES = "[host] seq: no /x/build/seq_nodes-100.tsv nor build/seq_nodes.tsv (Set up again, or uv run y): watch off"
 NO_MEMORY = "[host] vk: frame generation: no memory for its 1920x1080 images; off until the size changes"
@@ -39,6 +42,7 @@ def test_no_node_table_is_refused(tmp_path: Path) -> None:
 @pytest.mark.parametrize(("line", "env", "hit"), [
     (NO_NODES, RACE, True), (NO_NODES, {}, False),
     (NO_MEMORY, RACE, True), (NO_MEMORY, {"MKW_FRAMEGEN": "off"}, False),
+    (NO_PREEMPTION, RACE, True), (ASKED_OFF, {"MKW_ASYNC_PREEMPT": "0"}, False),
     ("[host] vk: frame generation 2x: game frame every 33.3 ms", RACE, False),
 ])  # fmt: skip
 def test_lines(line: str, env: dict[str, str], hit: bool) -> None:
