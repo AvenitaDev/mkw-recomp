@@ -28,7 +28,7 @@ Medians of the runs of each GPU, all versions together (the TSV has each run wit
 <!-- [[[cog import perf_runs; perf_runs.emit(cog) ]]] -->
 | GPU | Runs | Versions | Race speed (median) | FPS mean (median) | 1% low (median) | Internal resolution |
 |---|---|---|---|---|---|---|
-| RTX 5070 | 10 | 0.1.18 to 0.1.26 | 0.99x | 57 | 35 | 1440p |
+| RTX 5070 | 11 | 0.1.18 to 0.1.28 | 0.99x | 60 | 39 | 1440p |
 | RTX 3060 | 6 | 0.1.6 to 0.1.26 | 0.98x | 59 | 48 | 1080p, 1440p |
 | GTX 1650 SUPER | 5 | 0.1.7 to 0.1.23 | 0.94x | 28 | 35 | 720p, 1080p |
 | RTX 4080 | 5 | 0.1.13 to 0.1.23 | 0.85x | 53 | 41 | 1080p |
