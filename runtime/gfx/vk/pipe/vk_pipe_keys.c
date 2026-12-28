@@ -406,6 +406,7 @@ static void job_lower(Job *j) {
 
 static void lib_helper(void *arg) {
     LibJob *j = arg;
+    vk_place_helper();   // the replay thread starts it: without this both of a draw's helpers share its one processor
     plat_mutex_lock(&P.lock);
     lib_build(j->b, j->kind, &j->s, &j->k, j->l);
     U.helpers--;
