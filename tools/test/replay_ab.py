@@ -12,7 +12,9 @@ are the ones for a time, any for the picture (--pairs 0).
 Usage: uv run tools/test/replay_ab.py CAPTURE[,CAPTURE...] --b MKW_X=1 [--a MKW_X=0] [--bin-b PATH] [--pairs 6] [--par]
        (--a and --b: settings, as many as needed; --bin-b: another build/mkw for B; --pairs 0: the pictures only;
        --par: recorded in chunks, as the game does, for the MKW_REPLAY_PAR_* settings, which a serial replay ignores:
-       two comparisons of 28/12/2026, #1410 and #1421, were queued without it and would have said "no difference")
+       two comparisons of 28/12/2026, #1410 and #1421, were queued without it and would have said "no difference";
+       with it they said so all the same: MKW_PASS_TIMING, the GPU's clock here, keeps a replay serial. With --par the
+       GPU's time is each frame's busy time of MKW_TRACE=perf, and a replay with no submission in chunks is an error)
 """
 
 from __future__ import annotations
@@ -34,6 +36,8 @@ END = re.compile(r"submits replayed in [\d.]+ ms, \d+ presents")
 CPU = re.compile(r"cap: frame \d+: submits ([\d.]+) ms \(CPU ([\d.]+) ms\)")
 # vk_passtime.c, at the replay's end: "outside" is the loads between passes and the GPU waiting, 99 % of a short replay
 GPU = re.compile(r"vk: GPU ms per frame by pass size .*?\(all ([\d.]+);.*?\); outside ([\d.]+)")
+BUSY = re.compile(r"cap: frame \d+: submits .*?, GPU busy ([\d.]+) ms")  # cap_replay.c, with MKW_TRACE=perf
+CHUNKED = re.compile(r"perf: replay in chunks: (\d+) submissions")
 
 
 def order(pairs: int) -> list[str]:
@@ -52,7 +56,20 @@ def times(log: str) -> dict[str, float]:
         out["wall"] = statistics.median(float(wall) for wall, _ in submits)
     if g := GPU.search(log):
         out["gpu"] = round(float(g[1]) - float(g[2]), 3)
+    elif busy := BUSY.findall(log)[1:]:
+        out["gpu"] = statistics.median(map(float, busy))
     return out
+
+
+def clocks(mode: str) -> dict[str, str]:
+    """What times the GPU: by pass where the replay is serial, by frame where it goes in chunks (the first keeps it serial)."""
+    if mode == "par":
+        return {"MKW_PASS_TIMING": "0", "MKW_TRACE": "perf"}
+    return {"MKW_PASS_TIMING": os.environ.get("MKW_PASS_TIMING", "1")}
+
+
+def chunked(log: str) -> bool:
+    return any(int(n) for n in CHUNKED.findall(log))
 
 
 def verdict(a: list[float], b: list[float]) -> str:
@@ -68,7 +85,7 @@ def verdict(a: list[float], b: list[float]) -> str:
 
 def replay(cap: Path, name: str, sets: list[str], binary: Path | None, mode: str) -> str:
     env = {**os.environ, "MODES": mode, "COMPARE": "0", "MKW_GPU_CLOCKS": os.environ.get("MKW_GPU_CLOCKS", "peak"),
-           "MKW_PASS_TIMING": os.environ.get("MKW_PASS_TIMING", "1"), **dict(s.split("=", 1) for s in sets)}  # fmt: skip
+           **clocks(mode), **dict(s.split("=", 1) for s in sets)}  # fmt: skip
     if binary:
         env["REPLAY_BIN"] = str(binary)
     r = subprocess.run(
@@ -78,6 +95,9 @@ def replay(cap: Path, name: str, sets: list[str], binary: Path | None, mode: str
     text = log.read_text(errors="replace") if log.exists() else ""
     if not END.search(text):  # the exit code alone also says that the picture differs from the game's
         sys.exit(f"replay_ab: {cap.name} {name} did not reach the end:\n{(r.stdout + r.stderr)[-1500:]}")
+    if mode == "par" and not chunked(text):
+        sys.exit(f"replay_ab: {cap.name} {name}: --par, but no submission went in chunks ({log}): both sides would be the "
+                 "serial replay. A setting that keeps it serial is on (MKW_PASS_TIMING, MKW_DUMP, an op timing)")  # fmt: skip
     return text
 
 

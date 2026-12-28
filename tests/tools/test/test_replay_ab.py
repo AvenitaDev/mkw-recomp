@@ -40,6 +40,32 @@ def test_reads_the_times_of_a_log() -> None:
     assert ab.times("FATAL") == {}
 
 
+def test_a_replay_in_chunks_is_timed_without_the_clock_that_keeps_it_serial(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MKW_PASS_TIMING", "1")
+    assert ab.clocks("par") == {"MKW_PASS_TIMING": "0", "MKW_TRACE": "perf"}
+    assert ab.clocks("serial") == {"MKW_PASS_TIMING": "1"}
+    log = (
+        "[host] cap: frame 1: submits 900.0 ms (CPU 800.0 ms), GPU busy 90.00 ms (4 parts timed, 0 not)\n"
+        "[host] cap: frame 2: submits 40.0 ms (CPU 30.0 ms), GPU busy 12.00 ms (4 parts timed, 0 not)\n"
+        "[host] cap: frame 3: submits 42.0 ms (CPU 32.0 ms), GPU busy 13.00 ms (4 parts timed, 0 not)\n"
+        "replay: f: state 7.7 s (4160 MiB of memory), 8 submits replayed in 200.0 ms, 3 presents, 0 validation errors\n"
+    )
+    assert ab.times(log) == {"cpu": 31.0, "wall": 41.0, "gpu": 12.5}
+
+
+def test_a_replay_that_stayed_serial_is_an_error(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    line = "[host] perf: replay in chunks: {} submissions (0.0 chunks, 0 draws each)\n"
+    end = "replay: f: 8 submits replayed in 200.0 ms, 3 presents\n"
+    (tmp_path / "ab-A").mkdir()
+    monkeypatch.setattr(ab.subprocess, "run", lambda *a, **k: ab.subprocess.CompletedProcess(a, 0, "", ""))
+    log = tmp_path / "ab-A/par.log"
+    log.write_text(line.format(0) + end)
+    with pytest.raises(SystemExit, match="no submission went in chunks"):
+        ab.replay(tmp_path, "ab-A", [], None, "par")
+    log.write_text(line.format(4) + line.format(0) + end)  # the count starts again after each line
+    assert ab.replay(tmp_path, "ab-A", [], None, "par").endswith(end)
+
+
 def test_a_serial_replay_refuses_the_settings_of_chunks(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
