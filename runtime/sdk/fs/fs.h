@@ -48,6 +48,7 @@ int romfs_lines_asked(void);                  // the lines the game is to draw, 
 const char *romfs_resolution_overlay(void);   // MKW_RESOLUTION's overlay, NULL for the game's own
 void romfs_resolution_external(void);         // the overlay came from MKW_ROMFS_PATCHES instead
 int romfs_resolution_lines(void);             // lines applied at start: 0 the game's own, -1 MKW_ROMFS_PATCHES's
+int romfs_resolution_3d_lines(void);          // the 3D scene's of them: fewer with a temporal upscaler; 0 the game's own
 const char *romfs_entry(uint64_t i, uint64_t *offset, uint64_t *size);   // path, image offset and size of index row i
 // The host file holding row i's bytes (the row's own file under the loose RomFS, or the .nup package), overlays aside;
 // NULL when buf is too small or the row is stored compressed in the package

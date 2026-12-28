@@ -1,8 +1,9 @@
-"""1.0.0's 3D scene on a wide output (set rendersize, #388): the table's site and the real hook of patches.c, without
-the game.
+"""1.0.0's 3D scene on a wide output (set rendersize, #388) and over 1440 lines (#777): the table's site and the real
+hook of patches.c, without the game.
 
 The graphics settings give the GParam's lines 16:9's columns in code, so above 16:9 the scene was drawn at 1280x720 and
-stretched to the output. The hook gives the twelve sizes the output's columns before the settings are read.
+stretched to the output. The hook gives the twelve sizes the output's columns before the settings are read. They also cap
+every size at 1440 lines, which the hook undoes when more are asked for.
 """
 
 import re
@@ -42,7 +43,7 @@ def test_the_site_calls_the_registered_hook():
 @pytest.fixture(scope="module")
 def hook(tmp_path_factory):
     source = (ROOT / "runtime/core/boot/patches.c").read_text()
-    defines = "".join(re.findall(r"#define RENDER_SIZES(?:_AT)? .*\n", source))
+    defines = "".join(re.findall(r"#define RENDER_(?:SIZES(?:_AT)?|LINES_CAP) .*\n", source))
     code = r"""
 #include <math.h>
 #include <stdio.h>
@@ -54,6 +55,9 @@ static struct { uint64_t render_sizes_next; } version = {0xc10870};
 #define rt_version() (&version)
 static uint64_t rt_main_addr(uint64_t offset) { return 0x7000000000ull + offset; }
 static void rt_log(const char *fmt, ...) { (void)fmt; }
+static int asked_screen, asked_3d;
+static int romfs_resolution_lines(void) { return asked_screen; }
+static int romfs_resolution_3d_lines(void) { return asked_3d; }
 static uint8_t settings[0x400];
 static uint32_t seen;   // the first size when the game's call runs: it must already be the wide one
 static uint64_t rt_call(Cpu *c, uint64_t fn, int n, uint64_t x0) {
@@ -62,10 +66,12 @@ static uint64_t rt_call(Cpu *c, uint64_t fn, int n, uint64_t x0) {
     return c->x[0] = 0x1234;
 }
 """
-    code += defines + "".join(function(source, n) for n in ("render_sizes_widen", "host_render_sizes"))
+    code += defines + "".join(function(source, n) for n in ("render_sizes_widen", "render_sizes_lift", "host_render_sizes"))
     code += r"""
 int main(int argc, char **argv) {
     aspect_out = strtof(argv[1], 0); aspect_scale = aspect_out / (16.0f / 9);
+    if (argc == 6) asked_screen = atoi(argv[4]), asked_3d = atoi(argv[5]);
+    else if (argc != 4) return 6;
     uint32_t wh[14][2];   // one pair before the twelve and one after: not the hook's
     for (int i = 0; i < 14; i++) wh[i][0] = (uint32_t)atoi(argv[2]), wh[i][1] = (uint32_t)atoi(argv[3]);
     memcpy(settings + 0x2d0, wh, sizeof wh);
@@ -73,7 +79,7 @@ int main(int argc, char **argv) {
     Cpu c = {0};
     c.x[0] = (uint64_t)(uintptr_t)&object;
     host_render_sizes(&c);
-    if (argc != 4 || c.x[0] != 0x1234) return 4;
+    if (c.x[0] != 0x1234) return 4;
     memcpy(wh, settings + 0x2d0, sizeof wh);
     if (seen != wh[1][0]) return 5;
     for (int i = 0; i < 14; i++) printf("%u %u\n", wh[i][0], wh[i][1]);
@@ -90,8 +96,8 @@ int main(int argc, char **argv) {
     return out / "test.exe"
 
 
-def run(hook, aspect, w, h):
-    lines = subprocess.check_output([str(hook), str(aspect), str(w), str(h)], text=True).splitlines()
+def run(hook, aspect, w, h, *asked):
+    lines = subprocess.check_output([str(hook), *map(str, (aspect, w, h, *asked))], text=True).splitlines()
     return [tuple(map(int, line.split())) for line in lines]
 
 
@@ -114,3 +120,24 @@ def test_the_twelve_sizes_take_the_output_columns(hook, aspect, w, h, cols):
 @pytest.mark.parametrize("aspect,w,h", [(0, 2560, 1440), (16 / 9, 2560, 1440), (1.6, 2560, 1440), (21 / 9, 2048, 2048)])
 def test_other_outputs_and_shapes_keep_their_size(hook, aspect, w, h):
     assert run(hook, aspect, w, h) == [(w, h)] * 14
+
+
+@pytest.mark.parametrize(
+    "aspect,screen,scene,even,odd",
+    [
+        (0, 2160, 2160, (3840, 2160), (3840, 2160)),  # MKW_RESOLUTION=2160, no upscaler or native
+        (0, 2880, 1921, (5120, 2880), (3408, 1917)),  # an upscaler's share, still over the cap
+        (0, 2160, 1441, (2560, 1440), (2560, 1440)),  # quality at 2160: the 3D fits, nothing changes
+        (0, 1440, 1440, (2560, 1440), (2560, 1440)),
+        (0, 0, 0, (2560, 1440), (2560, 1440)),  # MKW_RESOLUTION=original
+        (32 / 9, 2160, 2160, (7680, 2160), (7680, 2160)),  # both: the lines first, then their columns
+    ],
+)
+def test_the_capped_sizes_take_the_lines_asked_for(hook, aspect, screen, scene, even, odd):
+    sizes = run(hook, aspect, 2560, 1440, screen, scene)
+    assert sizes[1:13] == [even, odd] * 6
+    assert sizes[0] == sizes[13] == (2560, 1440)
+
+
+def test_sizes_under_the_cap_are_kept(hook):
+    assert run(hook, 0, 1920, 1080, 2160, 2160) == [(1920, 1080)] * 14
